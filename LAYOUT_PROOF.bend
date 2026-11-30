@@ -1,0 +1,63 @@
+# Proofs of LAYOUT_LAWS.bend. Every law is about a concrete tree, so each proof is the checker
+# laying it out on both sides.
+import Base
+import ./LAYOUT_LAWS.bend as L
+
+def L.button_is_label_plus_26(): {==}
+def L.row_fix_and_fills(): {==}
+def L.remainder_goes_to_the_first_fill(): {==}
+def L.column_height_is_the_sum(): {==}
+def L.align_center(): {==}
+def L.align_end(): {==}
+def L.justify_center(): {==}
+def L.justify_end(): {==}
+def L.justify_between(): {==}
+def L.column_justify_end(): {==}
+def L.self_overrides_align(): {==}
+def L.min_and_max_clamp(): {==}
+def L.hug_text_fits(): {==}
+def L.hug_text_wraps_by_whole_lines(): {==}
+def L.wrapping_row_breaks(): {==}
+def L.stack_overlays(): {==}
+def L.stack_centers_on_both_axes(): {==}
+def L.scroll_content_and_viewport(): {==}
+def L.scroll_offset_moves_the_content(): {==}
+def L.stuck_scroll_is_at_the_end(): {==}
+def L.layer_below_a_mark_at_its_end(): {==}
+def L.hover_paints_and_does_not_move(): {==}
+def L.at_point_lists_front_to_back(): {==}
+def L.first_layout_places_the_parts(): {==}
+def L.same_key_ver_width_comes_from_the_cache(): {==}
+def L.a_new_ver_is_placed_again(): {==}
+def L.the_cached_laid_is_used_as_it_is(): {==}
+def L.a_new_width_is_placed_again(): {==}
+def L.offset_only_places_nothing_and_moves(): {==}
+def L.mark_around_a_part_hovers(): {==}
+def L.a_new_mark_id_around_a_part_is_seen(): {==}
+def L.inner_part_versions_are_checked(): {==}
+def L.a_restyled_scroll_of_parts_is_seen(): {==}
+def L.disabled_field_is_not_hit(): {==}
+def L.disabled_flow_link_is_not_hit(): {==}
+def L.negative_offset_clamps_to_zero(): {==}
+def L.clipped_hits_stop_at_the_border(): {==}
+def L.an_overflowing_line_starts_at_the_start(): {==}
+def L.fill_zero_is_fill_one(): {==}
+def L.menu_opens_up_when_there_is_no_room_below(): {==}
+def L.menu_stays_inside_the_window(): {==}
+def L.a_layer_on_a_scrolled_out_mark_is_not_drawn(): {==}
+def L.hint_color_comes_from_the_caller(): {==}
+def L.fill_and_stretch_take_the_content_width(): {==}
+def L.out_reports_each_scroll(): {==}
+def L.field_shift_is_kept(): {==}
+def L.virtual_scroll_places_the_rows_in_view(): {==}
+def L.a_reused_part_reports_its_scrolls(): {==}
+def L.anchoring_keeps_the_row_in_view(): {==}
+def L.rows_are_matched_by_key(): {==}
+def L.above_does_not_flip(): {==}
+def L.a_hug_scroll_fills(): {==}
+def L.focus_order(): {==}
+def L.text_and_icon_take_the_alpha(): {==}
+def L.a_layer_covers_what_is_behind(): {==}
+def L.layers_cover_by_z(): {==}
+def L.a_layer_in_a_scrolled_part_covers(): {==}
+def L.reach_of_a_look(): {==}
