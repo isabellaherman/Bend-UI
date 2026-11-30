@@ -41,3 +41,7 @@ def L.no_break_inside_a_cluster(): {==}
 def L.ellipsis_keeps_a_cluster_whole(): {==}
 def L.the_caret_steps_over_a_cluster(): {==}
 def L.no_room_is_not_a_break(): {==}
+def L.a_zwj_sequence_is_one_step(): {==}
+def L.a_variation_selector_sticks_to_its_base(): {==}
+def L.a_pad_is_room_around_its_run(): {==}
+def L.a_pad_breaks_with_its_run(): {==}

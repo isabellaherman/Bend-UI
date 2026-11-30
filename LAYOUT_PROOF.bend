@@ -61,3 +61,6 @@ def L.a_layer_covers_what_is_behind(): {==}
 def L.layers_cover_by_z(): {==}
 def L.a_layer_in_a_scrolled_part_covers(): {==}
 def L.reach_of_a_look(): {==}
+def L.a_new_ground_places_a_part_again(): {==}
+def L.a_chip_is_its_span_font_box_and_pads(): {==}
+def L.reach_with_the_fonts(): {==}

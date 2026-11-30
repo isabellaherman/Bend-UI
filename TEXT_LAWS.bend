@@ -202,3 +202,32 @@ law the_caret_steps_over_a_cluster:
 # stays on the line of the A before it.
 law no_room_is_not_a_break:
   {Text.texts(Text.set(F(), pen(View.break_any{}), 1, cps([65, 8203, 66]))) == [cps([65, 8203]), "B"] : List<&2, String>}
+
+# ---------- What one caret step is: emoji sequences ----------
+
+def family() -> Text.Para:
+  Text.set(F(), pen(View.pre{}), 300, cps([128104, 8205, 128105, 8205, 128103]))
+
+# LAW: "👨‍👩‍👧" (three emoji joined by ZWJs) is one caret step: no stop at 1 to 4, from 0 the next stop is
+# the end (5) and from the end the one before is 0.
+law a_zwj_sequence_is_one_step:
+  {(Text.is_stop(family(), 1), Text.is_stop(family(), 2), Text.is_stop(family(), 4), Text.next_stop(family(), 0), Text.prev_stop(family(), 5)) == (False{}, False{}, False{}, 5, 0) : Bool & (Bool & (Bool & (U32 & U32)))}
+
+# LAW: "1️⃣" (1, VS16, keycap) is one step; "❤️A": the heart and its VS16 are one step, A another.
+law a_variation_selector_sticks_to_its_base:
+  {(Text.next_stop(Text.set(F(), pen(View.pre{}), 300, cps([49, 65039, 8419])), 0), Text.is_stop(Text.set(F(), pen(View.pre{}), 300, cps([10084, 65039, 65])), 1), Text.next_stop(Text.set(F(), pen(View.pre{}), 300, cps([10084, 65039, 65])), 0)) == (3, False{}, 2) : U32 & (Bool & U32)}
+
+# ---------- Room around a run ----------
+
+def padded(+w: View.Wrap, +max: U32) -> Text.Para:
+  Text.lines(Text.measure.padded(F(), Text.mode(w), [Text.Run{body(), "A "}, Text.Run{Text.Style{1, Face.mono{}, 13}, "B"}, Text.Run{body(), " C"}], [0, 256, 0]), max, 18)
+
+# LAW: a run's pad is room on both its sides: "A ", then 4 px + B + 4 px, then " C" (499 + 208 + 256 +
+# 499 + 256 + 208 + 499 = 2425/64 px, 38 px); text before and after keeps its space.
+law a_pad_is_room_around_its_run:
+  {Text.widths(padded(View.wrap{}, 100)) == [38] : List<&2, U32>}
+
+# LAW: a pad stays with its run when lines break: in 1 px, B's line is its pads and B (256 + 499 +
+# 256 = 1011/64 px, 16 px).
+law a_pad_breaks_with_its_run:
+  {(Text.texts(padded(View.break_any{}, 1)), Text.widths(padded(View.break_any{}, 1))) == (["A ", "B ", "C"], [8, 16, 8]) : List<&2, String> & List<&2, U32>}

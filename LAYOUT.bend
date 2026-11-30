@@ -23,8 +23,11 @@
 # of scope for now (its text is lifted as on the screen's ground).
 # A text's baseline is its line box's top plus half the line's leading plus the face's ascent
 # (`baseline`): Inter's ascent and descent are 1.21 em, not the size, so the leading is the line height
-# less ascent + descent. A chip is drawn on the font box (ascent + descent) with 1 px above and below;
-# the caret is a line tall.
+# less ascent + descent. A chip is drawn as CSS draws an inline background: on its span's own font box
+# (the span face's ascent above the paragraph's baseline, its descent below) and across its side pads
+# (below); the caret is a line tall.
+# The ground is part of what a part's entry and a virtual row were placed with (with the spec, colors,
+# backdrop and states): a screen that switches ground places them again.
 # Emptying the cache (`cache0`) empties the glyph cache too; the masks already in a display list stay
 # valid (they are values in the items, not references into the cache).
 #
@@ -164,9 +167,12 @@
 #   is placed by the pen's text align within that width (a line wider than it starts at the start, as
 #   CSS does). Several texts in a row are separate children.
 # - flow: a box (its Lay) whose content is one paragraph of all its spans. A span with a chip skin gets
-#   a rounded fill behind its text on each line it covers (2 px outside the text on each side, the
-#   font box (ascent + descent) plus 1 px above and below); a span with events gets a hit box per line
-#   it covers.
+#   rounded fill behind its text on each line it covers: on the span's own font box, and across a side
+#   pad on each side that is room in the line (TEXT's `measure.padded`: the text before and after keeps
+#   its space, and no line breaks between a pad and its span). The pad is `chip.pad64()`, ui.css's
+#   `.prose code` (padding: 0 var(--space-1)): VIEW's span says its chip with a Skin only, which has no
+#   padding, so a look cannot set it (that would need a pad in `View.span`, e.g. a Pad beside the chip
+#   Skin; not made). A span with events gets a hit box per line it covers.
 # - icon: a box of its Lay size, drawn by `icon_items` (ICON.bend's `items`; a translucent or disabled
 #   icon is ICON.bend's `strokes` in one `InkA` at the alpha).
 # - field: a box by its Lay. Inside the content box, the value (or the hint, in TOKENS.bend's
@@ -245,20 +251,26 @@
 # layers or of the main tree. The cover itself is not listed. A full-window layer blocks everything
 # behind it (a scrim). `find` is unchanged (it never returns a cover); `dump` shows covers.
 #
-# Reach: `reach(look)` is how far paint can reach outside a node's own box in any state: the ring's
-# width plus its offset (its own or one a state sets), and at least `glyph.reach()` (2 px) for glyph
-# ink past its advance. The stage repaints a state change over the node's box grown by it. Not
-# counted: text that overflows its box (a word wider than the box, a nowrap line), children placed
-# outside the box, and `shadow` (not painted yet). A border is inside the box.
+# Reach: the stage repaints a state change over the node's box grown by `reach.at(fonts, ext, pen,
+# look)`, with `ext = reach.fonts(fonts)` computed once per loaded fonts (about 18 ms; `reach.at` then
+# costs a few microseconds) and `pen` the pen the node inherits. It is a bound: the ring, and the text
+# set in the node in any face at its pen's size (glyph ink past the line box and past the advance, and
+# a chip's box), counted from the fonts' own glyph boxes; what it does not count is listed at
+# `reach.at`. `reach(look)` alone counts only the ring and 2 px: it is no bound for text.
 #
 # ---------- Costs ----------
 #
 # Measure is O(nodes + characters) outside cached parts; a cached part costs one cache lookup (32
 # steps) and a comparison of its ver, pen and mark id (and, if it holds parts outside scrolls, a read
 # of its tree). Place is O(nodes + tokens) outside reused parts. A virtual scroll costs, per call,
-# O(chunks + rows in view): the walk over chunk sums (n / 256), the anchor found by key, and the rows
-# in view; when its children are read (its list part's ver changed), O(n) with a small constant
-# (compare key, ver, mark per chunk; an IMap by key only for chunks whose keys moved). Rows, the plans
+# O(chunks + rows in view): the walk over chunk sums (n / 256, about 1 us per chunk per call), the
+# anchor found by key, and the rows in view; a hover, a caret move or a scroll does not touch a row out
+# of view. When its children are read (its list part's ver changed: a row added, removed or bumped),
+# that walk is inherent: 50 to 110 ns per row (one walk comparing key, ver and mark per chunk, built
+# again only where a chunk changed; an IMap by key only for chunks whose keys moved): 1.4 ms at 12,800
+# rows, 5 ms at 100,000. The program's own cost of building that list is on top (a program that
+# builds n row nodes for every list ver pays for them; one that keeps the list, as UniiBots' ROWS
+# does, does not). A template must build only the branch it returns: `pick` evaluates both sides. Rows, the plans
 # of a wrapping row (lines grouped once), a flow's spans (an IMap by tag) and the layers' order (a
 # stable merge sort) are linear or n log n. Most of a first layout is rasterizing glyphs (once per
 # glyph, size and quarter pixel, then from `Cache.glyphs`), then breaking lines, then measuring. A
@@ -286,6 +298,7 @@ import ./IMAP.bend as IMap
 import ./TEXT.bend as Text
 import ./GLYPH.bend as Glyph
 import ./ICON.bend as Icon
+import ./TTF.bend as TTF
 
 # ---------- Types ----------
 
@@ -995,8 +1008,10 @@ def sig.go(ids: List<&2, U32>, +e: Env, acc: List<&2, U32>) -> List<&2, U32>:
     case Con{id, rest}:
       sig.go(rest, e, sig.one(e, id, acc))
 
+# What an entry was placed with besides its spec and colors: the trace flag, the ground the fonts are
+# marked for (a light or dark ground lifts glyph masks differently), and the state of every id in it.
 def sig(+e: Env, +ids: List<&2, U32>) -> List<&2, U32>:
-  sig.go(ids, e, [b2u(env.trace(e))])
+  sig.go(ids, e, [b2u(env.trace(e)), Face.ground_mode(Text.unbox(env.fonts(e)))])
 
 # ---------- Pens ----------
 
@@ -1492,6 +1507,29 @@ def mk.field(-Ev: Data, +ff: Text.Fbox, +tag: String, +as: List<&2, Web.Attr<Ev>
   +hm = Text.measure1(Text.unbox(ff), md, pen.style(p, 0), hint)
   Mb{tag, id, events(Ev, as), disabled(Ev, as), lk, p, input{vm, hm, String.is_empty(value), lines}, outer(l, 0), outer(l, (U32.max(Text.max_px(vm), Text.max_px(hm)) + 1 : U32))}
 
+# Whether a span's chip skin paints anything (a fill or a border).
+def skin.paints(+s: View.Skin) -> Bool:
+  match s:
+    case View.Skin{View.rgb{c}, bd, r, op, rg, cl, sh}:
+      True{}
+    case View.Skin{bg, View.Border{w, c, sd}, r, op, rg, cl, sh}:
+      (w > 0 : U32)
+
+# A chip's side padding, in 1/64 px: ui.css's `.prose code` (padding: 0 var(--space-1)). VIEW's span
+# says its chip with a Skin only, which has no padding, so every chip gets this one.
+def chip.pad64() -> U32:
+  (T.space_1() * 64 : U32)
+
+# Each span's side pad, in order: a chip's pad, else 0.
+def spans.pads(-Ev: Data, ss: List<&2, View.Span<Ev>>) -> List<&2, U32>:
+  match ss:
+    case Nil{}:
+      Nil{}
+    case Con{View.plain{t}, rest}:
+      0 <> spans.pads(Ev, rest)
+    case Con{View.span{tag, as, ink, +chip, t}, rest}:
+      pick(U32, skin.paints(chip), chip.pad64(), 0) <> spans.pads(Ev, rest)
+
 # A flow's spans as TEXT.bend's runs (span k tagged k) and as what painting needs (by k).
 def spans.runs(-Ev: Data, ss: List<&2, View.Span<Ev>>, +p: View.Pen, +k: U32) -> List<&2, Text.Run>:
   match ss:
@@ -1513,7 +1551,7 @@ def spans.at(-Ev: Data, ss: List<&2, View.Span<Ev>>, +k: U32, m: IMap.IMap<&2, S
 
 def mk.flow(-Ev: Data, +ff: Text.Fbox, +tag: String, +as: List<&2, Web.Attr<Ev>>, +lk: View.Look, +p: View.Pen, +ss: List<&2, View.Span<Ev>>, +id: U32) -> M<Ev>:
   +l = look.lay(lk)
-  +me = Text.measure(Text.unbox(ff), Text.mode(pen.wrap(p)), spans.runs(Ev, ss, p, 1))
+  +me = Text.measure.padded(Text.unbox(ff), Text.mode(pen.wrap(p)), spans.runs(Ev, ss, p, 1), spans.pads(Ev, ss))
   Mb{tag, id, events(Ev, as), disabled(Ev, as), lk, p, para{me, spans.at(Ev, ss, 1, IMap.new(&2, SpanAt<Ev>))}, outer(l, Text.min_px(me)), outer(l, Text.max_px(me))}
 
 def mk.mark(-Ev: Data, +id: U32, +ms: List<&2, M<Ev>>) -> M<Ev>:
@@ -2792,15 +2830,15 @@ def text.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +me: Text.Meas, +p: Vi
 
 # A line's fragments grouped by tag: (tag, start, end) in 1/64 px, last first.
 type Seg3 is Data:
-  Seg3{tag: U32, x0: U32, x1: U32}
+  Seg3{tag: U32, x0: U32, x1: U32, face: Face.Face, size: U32}
 
-def segs.go(fs: List<&2, Text.Frag>, +tag: U32, +x0: U32, +x1: U32, +open: Bool, +acc: List<&2, Seg3>) -> List<&2, Seg3>:
+def segs.go(fs: List<&2, Text.Frag>, +tag: U32, +x0: U32, +x1: U32, +f0: Face.Face, +z0: U32, +open: Bool, +acc: List<&2, Seg3>) -> List<&2, Seg3>:
   match fs:
     case Nil{}:
-      opt(Seg3, open, Seg3{tag, x0, x1}, acc)
-    case Con{Text.Frag{Text.Style{+t, f, z}, at, n, text, +fx, +fw}, rest}:
+      opt(Seg3, open, Seg3{tag, x0, x1, f0, z0}, acc)
+    case Con{Text.Frag{Text.Style{+t, +f, +z}, at, n, text, +fx, +fw}, rest}:
       +same = open && U32.is_eq(t, tag)
-      segs.go(rest, t, pick(U32, same, x0, fx), (fx + fw : U32), True{}, pick(List<&2, Seg3>, same, acc, opt(Seg3, open, Seg3{tag, x0, x1}, acc)))
+      segs.go(rest, t, pick(U32, same, x0, fx), (fx + fw : U32), pick(Face.Face, same, f0, f), pick(U32, same, z0, z), True{}, pick(List<&2, Seg3>, same, acc, opt(Seg3, open, Seg3{tag, x0, x1, f0, z0}, acc)))
 
 def chip.has(+s: View.Skin) -> Bool:
   match s:
@@ -2816,22 +2854,25 @@ def chip.item(+go: Bool, +chip: View.Skin, +x: U32, +y: U32, +w: U32, +h: U32, +
     case True{}:
       Paint.Offset{x, y, box.items(chip, w, h, Nil{})} <> tail
 
-# Chips behind a line's spans: 2 px outside the text on each side, the font's box (ascent + descent,
-# `bx`) centered in the line plus 1 px above and below.
-def chips.line(-Ev: Data, sg: List<&2, Seg3>, +ss: IMap.IMap<&2, SpanAt<Ev>>, +lx: U32, +y: U32, +lh: U32, +bx: U32, +tail: List<&2, Paint.Item>) -> List<&2, Paint.Item>:
+# Chips behind a line's spans, as CSS paints an inline background: across the span's text and its
+# side pads (measured as room, `chip.pad64`), on the span's own font box (its face's ascent above the
+# paragraph's baseline, its descent below; `by` is the baseline from the line's top).
+def chips.line(-Ev: Data, +ff: Text.Fbox, sg: List<&2, Seg3>, +ss: IMap.IMap<&2, SpanAt<Ev>>, +lx: U32, +y: U32, +by: U32, +tail: List<&2, Paint.Item>) -> List<&2, Paint.Item>:
   match sg:
     case Nil{}:
       tail
-    case Con{Seg3{+t, +x0, +x1}, rest}:
+    case Con{Seg3{+t, +x0, +x1, +f, +z}, rest}:
       +chip = pick(View.Skin, U32.is_eq(t, 0), View.skin0(), span.skin(Ev, span.get(Ev, ss, t)))
-      +x = (lx + x0 / 64 - 2 : U32)
-      chips.line(Ev, rest, ss, lx, y, lh, bx, chip.item((t > 0 : U32) && chip.has(chip), chip, x, (y + half((lh - bx : U32)) - 1 : U32), ((lx + Text.px_up(x1) + 2 : U32) - x : U32), (bx + 2 : U32), tail))
+      +x = (lx + x0 / 64 : U32)
+      +asc = Face.ascent(Text.unbox(ff), f, z)
+      +des = Face.descent(Text.unbox(ff), f, z)
+      chips.line(Ev, ff, rest, ss, lx, y, by, chip.item((t > 0 : U32) && chip.has(chip), chip, x, (y + by - asc : U32), ((lx + Text.px_up(x1) : U32) - x : U32), (asc + des : U32), tail))
 
 def hits.line(-Ev: Data, sg: List<&2, Seg3>, +ss: IMap.IMap<&2, SpanAt<Ev>>, +lx: U32, +y: U32, +lh: U32, +acc: List<&2, Spot<Ev>>) -> List<&2, Spot<Ev>>:
   match sg:
     case Nil{}:
       acc
-    case Con{Seg3{+t, +x0, +x1}, rest}:
+    case Con{Seg3{+t, +x0, +x1, f, z}, rest}:
       +on = pick(List<&2, Web.DomEvent<Ev>>, U32.is_eq(t, 0), Nil{}, span.on(Ev, span.get(Ev, ss, t)))
       +x = (lx + x0 / 64 : U32)
       hits.line(Ev, rest, ss, lx, y, lh, opt(Spot<Ev>, Bool.not(is_nil(Web.DomEvent<Ev>, on)), Box{x, y, ((lx + Text.px_up(x1) : U32) - x : U32), lh, hit{0, on}}, acc))
@@ -2841,13 +2882,13 @@ def line.fs(+l: Text.Line) -> List<&2, Text.Frag>:
     case Text.Line{fs, w, x, at, end, sf}:
       fs
 
-def flow.chips(-Ev: Data, ls: List<&2, Text.Line>, +ss: IMap.IMap<&2, SpanAt<Ev>>, +room: U32, +al: View.TextAlign, +x0: U32, +y: U32, +lh: U32, +bx: U32, +tail: List<&2, Paint.Item>) -> List<&2, Paint.Item>:
+def flow.chips(-Ev: Data, +ff: Text.Fbox, ls: List<&2, Text.Line>, +ss: IMap.IMap<&2, SpanAt<Ev>>, +room: U32, +al: View.TextAlign, +x0: U32, +y: U32, +lh: U32, +by: U32, +tail: List<&2, Paint.Item>) -> List<&2, Paint.Item>:
   match ls:
     case Nil{}:
       tail
     case Con{+l, rest}:
       +lx = (x0 + talign.off(al, room, Text.px_up(Text.line.w(l))) : U32)
-      chips.line(Ev, segs.go(line.fs(l), 0, 0, 0, False{}, Nil{}), ss, lx, y, lh, bx, flow.chips(Ev, rest, ss, room, al, x0, (y + lh : U32), lh, bx, tail))
+      chips.line(Ev, ff, segs.go(line.fs(l), 0, 0, 0, Face.regular(), 0, False{}, Nil{}), ss, lx, y, by, flow.chips(Ev, ff, rest, ss, room, al, x0, (y + lh : U32), lh, by, tail))
 
 def flow.hits(-Ev: Data, ls: List<&2, Text.Line>, +ss: IMap.IMap<&2, SpanAt<Ev>>, +room: U32, +al: View.TextAlign, +x0: U32, +y: U32, +lh: U32, +acc: List<&2, Spot<Ev>>) -> List<&2, Spot<Ev>>:
   match ls:
@@ -2855,7 +2896,7 @@ def flow.hits(-Ev: Data, ls: List<&2, Text.Line>, +ss: IMap.IMap<&2, SpanAt<Ev>>
       acc
     case Con{+l, rest}:
       +lx = (x0 + talign.off(al, room, Text.px_up(Text.line.w(l))) : U32)
-      flow.hits(Ev, rest, ss, room, al, x0, (y + lh : U32), lh, hits.line(Ev, segs.go(line.fs(l), 0, 0, 0, False{}, Nil{}), ss, lx, y, lh, acc))
+      flow.hits(Ev, rest, ss, room, al, x0, (y + lh : U32), lh, hits.line(Ev, segs.go(line.fs(l), 0, 0, 0, Face.regular(), 0, False{}, Nil{}), ss, lx, y, lh, acc))
 
 # A disabled flow has no hit spot, its links included.
 def flow.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +tag: String, +id: U32, +on: List<&2, Web.DomEvent<Ev>>, +off: Bool, +lk: View.Look, +p: View.Pen, +me: Text.Meas, +ss: IMap.IMap<&2, SpanAt<Ev>>, +g: Geo, +sk: View.Skin, +col: U32, +tr: Bool) -> LG<Ev>:
@@ -2869,8 +2910,7 @@ def flow.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +tag: String, +id: U32
   +dx = lay.left(l)
   +dy = lay.top(l)
   +texts = para.items(Ev, para.lines(pa), Tint{ss, col, op, ff}, geo.iw(g), al, dx, dy, lh, baseline(ff, pen.face(p), pen.size(p), lh), GI{Nil{}, gc})
-  +bx = (Face.ascent(Text.unbox(ff), pen.face(p), pen.size(p)) + Face.descent(Text.unbox(ff), pen.face(p), pen.size(p)) : U32)
-  +items = box.items(sk, bw, bh, flow.chips(Ev, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, bx, gi.items(texts)))
+  +items = box.items(sk, bw, bh, flow.chips(Ev, ff, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, baseline(ff, pen.face(p), pen.size(p), lh), gi.items(texts)))
   +own = spot.own(Ev, on, id, off, bw, bh, spot.trace(Ev, tr, tag, bw, bh, Nil{}))
   +lines = pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), geo.iw(g), al, dx, dy, lh, own), own)
   LG{Laid{bw, bh, items, pick(List<&2, Spot<Ev>>, off, lines, flow.hits(Ev, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, lines)), Nil{}, Nil{}}, gi.gc(texts)}
@@ -4299,3 +4339,118 @@ def reach(+lk: View.Look) -> U32:
   match lk:
     case View.Look.of{l, +sk, k, View.States{+h, +p, +f, +d}}:
       U32.max(glyph.reach(), over.reach(h, over.reach(p, over.reach(f, over.reach(d, skin.reach(sk))))))
+
+# ---------- Reach with the fonts: a bound for text ----------
+#
+# How far a font's ink can pass a glyph's pen box, in font units, over every glyph it has: sideways
+# (ink right of the advance, ink left of the pen, or half a mark's ink: a mark with no precomposed
+# letter is drawn centered over its base), up (the highest ink above the baseline) and down (the
+# lowest below it).
+type Ext is Data:
+  Ext{side: U32, up: U32, down: U32}
+
+type Acc5 is Data:
+  Acc5{r: U32, l: U32, u: U32, d: U32, mw: U32}
+
+# One glyph drawn for code point c: a mark (U+0300..036F: FACE centers it over its base) counts half
+# its ink width; any other glyph its ink past its pen box (an advance of 0 included: drawn at the pen).
+def ext.add(+mk: Bool, +bx: TTF.Box, +a: U32, +c: Acc5) -> Acc5:
+  match bx c:
+    case TTF.Box{+x0, +y0, +x1, +y1} Acc5{+r, +l, +u, +d, +mw}:
+      Acc5{pick(U32, mk, r, smax(r, (x1 - a : U32))), pick(U32, mk, l, smax(l, (0 - x0 : U32))), smax(u, y1), smax(d, (0 - y0 : U32)), pick(U32, mk && Bool.not(slt(x1, x0)), U32.max(mw, (x1 - x0 : U32)), mw)}
+
+def ext.done(+c: Acc5) -> Ext:
+  match c:
+    case Acc5{+r, +l, +u, +d, +mw}:
+      Ext{smax(smax(r, l), (mw / 2 + 1 : U32)), u, d}
+
+# Over the glyphs a character maps to (the cmap's trie, keys rebuilt bit by bit from 2^20 down), and
+# the one drawn for a character it lacks; characters FACE draws as nothing are left out, and so are
+# glyphs only a substitution reaches (ligatures, alternates: FACE has no GSUB).
+def ext.one(skip: Bool, +f: TTF.Font, +k: U32, +v: U32, +c: Acc5) -> Acc5:
+  match skip:
+    case True{}:
+      c
+    case False{}:
+      +g = (v .&. 65535 : U32)
+      ext.add(Face.is_mark(k), TTF.bbox(f, g), TTF.advance(f, g), c)
+
+def ext.tab(t: TTF.Tab, +f: TTF.Font, +k: U32, +m: U32, +c: Acc5) -> Acc5:
+  match t:
+    case TTF.TNone{}:
+      c
+    case TTF.TVal{+v}:
+      ext.one(Face.no_room(k), f, k, v, c)
+    case TTF.TBr{lo, hi}:
+      ext.tab(hi, f, (k + m : U32), U32.shr(m), ext.tab(lo, f, k, U32.shr(m), c))
+
+def ext.of(+f: TTF.Font) -> Ext:
+  match f:
+    case TTF.Font{d, u, a, de, ga, gs, me, ll, hm, lc, gl, gn, cm, +miss}:
+      +g = (miss .&. 65535 : U32)
+      ext.done(ext.tab(cm, f, 0, TTF.tab_top(), ext.add(False{}, TTF.bbox(f, g), TTF.advance(f, g), Acc5{0, 0, 0, 0, 0})))
+
+# Font units to whole pixels at size s, rounded up, plus one pixel for a mask's spread (a glyph is
+# placed at the whole pixel left of its pen, its mask made for the quarter pixel).
+def ext.px(+u: U32, +s: U32, +upem: U32) -> U32:
+  ((u * s + U32.max(upem, 1) - 1) / U32.max(upem, 1) + 1 : U32)
+
+def face.of(+i: U32) -> Face.Face:
+  pick(Face.Face, U32.is_eq(i, 3), Face.italic{400}, pick(Face.Face, U32.is_eq(i, 4), Face.mono{}, Face.sans{pick(U32, U32.is_eq(i, 0), 400, pick(U32, U32.is_eq(i, 1), 500, 600))}))
+
+# The reach of text in face i (0 Regular, 1 Medium, 2 SemiBold, 3 Italic, 4 Mono) at size s in lines
+# lh tall with the baseline `b` below each line's top: the sideways overhang; ink above a line's top
+# or below its bottom; a chip's box (the face's ascent and descent around the baseline) past them.
+def face.reach.of(+ff: Face.Fonts, +i: U32, +s: U32, +lh: U32, +b: U32, +upem: U32, +e: Ext) -> U32:
+  match e:
+    case Ext{+side, +up, +down}:
+      +asc = Face.ascent(ff, face.of(i), s)
+      +des = Face.descent(ff, face.of(i), s)
+      U32.max(U32.max(ext.px(side, s, upem), U32.max(sub0(ext.px(up, s, upem), b), sub0((b + ext.px(down, s, upem) : U32), lh))), U32.max(sub0(asc, b), sub0((b + des : U32), lh)))
+
+# The five fonts' extremes (Regular, Medium, SemiBold, Italic, Mono), each with its units per em: one
+# walk of every glyph a character maps to (about 9,000 in Bend-UI's fonts, some 18 ms). They depend
+# only on the fonts: a stage computes them once per loaded fonts and passes them to `reach.at`.
+type FontExt is Data:
+  FontExt{upem: U32, ext: Ext}
+
+def font.ext(+ff: Face.Fonts, +i: U32) -> FontExt:
+  +f = Face.font.at(i, ff)
+  FontExt{TTF.units_per_em(f), ext.of(f)}
+
+def reach.fonts(+fb: Text.Fbox) -> List<&2, FontExt>:
+  +ff = Text.unbox(fb)
+  [font.ext(ff, 0), font.ext(ff, 1), font.ext(ff, 2), font.ext(ff, 3), font.ext(ff, 4)]
+
+def faces.reach(+ff: Face.Fonts, xs: List<&2, FontExt>, +i: U32, +s: U32, +lh: U32, +b: U32) -> U32:
+  match xs:
+    case Nil{}:
+      0
+    case Con{FontExt{+upem, +e}, rest}:
+      U32.max(face.reach.of(ff, i, s, lh, b, upem, e), faces.reach(ff, rest, (i + 1 : U32), s, lh, b))
+
+# How far paint can reach outside a node's box, with the fonts, their extremes (`reach.fonts`) and the
+# pen the node inherits. This is the bound the stage uses; `reach(look)` alone counts the ring and
+# 2 px, not text. It is the largest of: the ring (`reach`); and, for the text set in the node (its pen
+# after the look's own ink edits: size, line height, the paragraph's baseline) in any of the five faces
+# at that size, how far glyph ink passes the line box (above the first line, below the last, sideways
+# past the advance; a mark of U+0300..036F by half its ink, as FACE centers it) and how far a chip's
+# box (the face's ascent and descent around the baseline) passes the line box; ink is rounded up to
+# whole pixels plus 1 px for a mask's spread. A state's edits change colors only, so one bound serves
+# every state. Counted: every glyph a character maps to in the fonts (so any text a person can type),
+# chips, rings. Not counted: text larger than the node's own pen (a span with a bigger size), text
+# that overflows its box (a word wider than the box, a nowrap line, more lines than a fixed height
+# holds, a zero-height box), children placed outside the box, and `shadow` (not painted yet). A
+# border is inside the box. With Bend-UI's fonts the sideways term is about 1.1 em: Inter maps
+# zero-advance combining characters outside U+0300..036F (U+0488, U+1DC0.., U+20D0..) whose ink lies up
+# to 1.1 em left of the pen, and FACE draws them at the pen.
+def reach.at(+ff: Text.Fbox, +xs: List<&2, FontExt>, +p: View.Pen, +lk: View.Look) -> U32:
+  +q = View.pen(p, look.ink(lk))
+  +s = pen.size(q)
+  +lh = pen.line(q)
+  U32.max(reach(lk), faces.reach(Text.unbox(ff), xs, 0, s, lh, baseline(ff, pen.face(q), s, lh)))
+
+# `reach.at` with the extremes computed here (some 18 ms: keep `reach.fonts` instead when calling it
+# often).
+def reach.pen(+ff: Text.Fbox, +p: View.Pen, +lk: View.Look) -> U32:
+  reach.at(ff, reach.fonts(ff), p, lk)

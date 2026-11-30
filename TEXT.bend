@@ -62,14 +62,34 @@
 # Characters that join the one before them (`Face.joins`: a combining mark, a skin tone, what follows
 # a ZWJ, a flag's second half, a keycap) take no room. The character before is looked for in the same
 # piece (one span, one word): FACE draws each fragment as one run from its start, so a mark at the
-# start of a span or right after a space is measured and drawn alone, as FACE does. A line break
-# (break_any, a field of several lines) and an ellipsis cut never fall between a base and what joins
-# it, and neither do the caret or a click: see "Caret stops" below.
+# start of a span or right after a space is measured and drawn alone, as FACE does.
+#
+# What one caret step is: a character and every character after it, in the same piece, that sticks to
+# the one before it (`sticks`): what FACE's `joins` says takes no room (a combining mark U+0300..036F,
+# a skin tone after an emoji, a flag's second half, a keycap U+20E3), and also, whatever FACE draws, a
+# ZWJ (U+200D), a variation selector (U+FE00..FE0F, U+E0100..E01EF) and any character after a ZWJ. So
+# "👨‍👩‍👧", "1️⃣" and "❤️" are one step each. A line break (break_any, a field of several lines) never
+# falls inside a step, an ellipsis cut keeps a step whole when its characters take no room, and the
+# caret and a click never stop inside one (`is_stop`, `next_stop`, `prev_stop`, `index_at`). Room is
+# FACE's alone: a character after a ZWJ that FACE draws (it has a glyph) moves the pen.
+# This is narrower than Unicode's extended grapheme clusters: no Hangul jamo sequences, no spacing
+# marks or Indic conjuncts, combining marks only in U+0300..036F, no prepend characters, CR LF is two
+# steps, a skin tone sticks only after a character drawn as the replacement, every regional indicator
+# after one sticks (four in a row are one step, not two flags), and a step never crosses a span.
+#
+# Caret functions (`caret_at`, `index_at`, `index_back`, the stops) are defined for fields, which
+# never use the ellipsis mode. On a paragraph cut by an ellipsis they still answer: `index_at` gives at
+# most the first hidden index (a click on the "…"), `caret_at` of a hidden index is the end of the
+# line after the "…", and every hidden index counts as a stop.
 #
 # Indexes: a character index counts code points from the start of the whole paragraph (all runs). A
 # caret "before index i" sits between characters i - 1 and i. At a soft break (a wrap) the index at
 # the end of one line is also the start of the next: `back` says which (the end of the line before
 # when True, as a click past that line's end gives; the start of the next when False).
+#
+# Room around a run: `measure.padded` takes a side pad per run (a chip's padding): an empty piece of
+# that width glued at the run's start and end, so it is room in the line, breaks with the run, and the
+# text around keeps its spaces. A pad is never a caret stop of its own (it holds no character).
 #
 # The ellipsis is "…" (U+2026) when the face has it (`Face.has`; Inter and JetBrains Mono do), else
 # three periods.
@@ -226,6 +246,15 @@ def joins(+ff: Face.Fonts, +s: Style, +prev: U32, +c: U32) -> Bool:
   match s:
     case Style{t, f, z}:
       Face.joins(ff, f, prev, c)
+
+# Whether c, after prev, belongs to the same caret step (see "What one caret step is" in the header):
+# FACE's `joins`, or c a ZWJ (U+200D) or a variation selector (U+FE00..FE0F, U+E0100..E01EF), or prev
+# a ZWJ. Room is FACE's alone (`joins`); this decides stops and where a line may not break.
+def is_vs(+c: U32) -> Bool:
+  ((c >= 65024 : U32) && (c <= 65039 : U32)) || ((c >= 917760 : U32) && (c <= 917999 : U32))
+
+def sticks(+ff: Face.Fonts, +s: Style, +prev: U32, +c: U32) -> Bool:
+  U32.is_eq(c, 8205) || is_vs(c) || U32.is_eq(prev, 8205) || joins(ff, s, prev, c)
 
 # The advance of c after prev: 0 when it joins prev.
 def adv.j(+ff: Face.Fonts, +s: Style, +prev: U32, +c: U32) -> U32:
@@ -448,6 +477,46 @@ def scan_runs(+ff: Face.Fonts, rs: List<&2, Run>, +keep: Bool, +nl: Bool, +cnt: 
     case Con{Run{+st, text}, rest}:
       scan_runs(ff, rest, keep, nl, cnt, close_run(st, scan(ff, text, st, keep, nl, cnt, s)))
 
+# Room around a run (a chip's side padding), w in 1/64 px: an empty piece (no character, `n` 0) of
+# that width glued into the word at the run's start and again at its end, so the text before and after
+# keeps its distance and no line breaks between the pad and the run's text.
+def pad.piece(+st: Style, +w: U32, s: Scan) -> Scan:
+  match s:
+    case Scan{toks, wd, +ww, cur, cw, cn, cat, kind, +pos, sp, line, hi, lo, mc}:
+      Scan{toks, Piece{st, pos, 0, SNil{}, w} <> wd, (ww + w : U32), cur, cw, cn, pos, 1, pos, sp, line, hi, lo, mc}
+
+def pad.add.if(none: Bool, +st: Style, +w: U32, s: Scan) -> Scan:
+  match none:
+    case True{}:
+      s
+    case False{}:
+      pad.piece(st, w, close_space(st, s))
+
+def pad.add(+st: Style, +w: U32, s: Scan) -> Scan:
+  pad.add.if(U32.is_eq(w, 0), st, w, s)
+
+def pads.head(+ps: List<&2, U32>) -> U32:
+  match ps:
+    case Con{p, rest}:
+      p
+    case Nil{}:
+      0
+
+def pads.tail(+ps: List<&2, U32>) -> List<&2, U32>:
+  match ps:
+    case Con{p, rest}:
+      rest
+    case Nil{}:
+      Nil{}
+
+def scan_runs.p(+ff: Face.Fonts, rs: List<&2, Run>, +ps: List<&2, U32>, +keep: Bool, +nl: Bool, +cnt: Bool, s: Scan) -> Scan:
+  match rs:
+    case Nil{}:
+      s
+    case Con{Run{+st, text}, rest}:
+      +p = pads.head(ps)
+      scan_runs.p(ff, rest, pads.tail(ps), keep, nl, cnt, pad.add(st, p, close_run(st, scan(ff, text, st, keep, nl, cnt, pad.add(st, p, s)))))
+
 def meas.lo(+m: Mode, +wd: U32, +ch: U32, +ln: U32) -> U32:
   pick(U32, cuts(m), 0, pick(U32, splits(m), ch, pick(U32, wraps(m), wd, ln)))
 
@@ -471,6 +540,11 @@ def first_style(+rs: List<&2, Run>) -> Style:
 # and for the caret).
 def measure(+ff: Face.Fonts, +m: Mode, +rs: List<&2, Run>) -> Meas:
   meas.end(ff, m, first_style(rs), close_open(dummy_style(), scan_runs(ff, rs, keeps(m), breaks(m), counts(m), scan0())))
+
+# As `measure`, with room around runs: `pads` gives each run's side pad in 1/64 px, in order (0 or
+# missing: none). A flow's chip spans are measured so (LAYOUT.bend).
+def measure.padded(+ff: Face.Fonts, +m: Mode, +rs: List<&2, Run>, +pads: List<&2, U32>) -> Meas:
+  meas.end(ff, m, first_style(rs), close_open(dummy_style(), scan_runs.p(ff, rs, pads, keeps(m), breaks(m), counts(m), scan0())))
 
 # One text in one style.
 def measure1(+ff: Face.Fonts, +m: Mode, +st: Style, s: String) -> Meas:
@@ -588,14 +662,30 @@ def cut.chars(+ff: Face.Fonts, s: String, +st: Style, +max: U32, +i: U32, +prev:
     case SNil{}:
       cs
     case SCon{Chr{+c}, rest}:
-      +j = joins(ff, st, prev, c)
-      +a = pick(U32, j, 0, adv(ff, st, c))
+      +j = sticks(ff, st, prev, c)
+      +a = adv.j(ff, st, prev, c)
       cut.chars(ff, rest, st, max, (i + 1 : U32), c, cut.char.if(Bool.not(j) && U32.is_ne(a, 0) && cut.full(max, a, cs), st, c, a, i, cs))
+
+# A pad (an empty piece) is put whole, as room that moves the line's width but does not count as
+# something on the line: the character after it is never broken off from it.
+def put.pad(+p: Piece, b: Brk) -> Brk:
+  match p b:
+    case Piece{st, at, k, text, +pw} Brk{done, frags, +x, w, la, has, n, wmax}:
+      +nx = (x + pw : U32)
+      Brk{done, Frag{st, at, k, text, x, pw} <> frags, nx, nx, la, has, n, wmax}
+
+def cut.piece.if(pad: Bool, +ff: Face.Fonts, +max: U32, p: Piece, +b: Brk) -> Brk:
+  match pad:
+    case True{}:
+      put.pad(p, b)
+    case False{}:
+      Piece{+st, +at, k, text, w} = p
+      cut.flush(st, cut.chars(ff, text, st, max, at, 0, Cut{b, SNil{}, 0, at, brk.x(b), 0}))
 
 def cut.piece(+ff: Face.Fonts, +max: U32, p: Piece, +b: Brk) -> Brk:
   match p:
-    case Piece{+st, +at, k, text, w}:
-      cut.flush(st, cut.chars(ff, text, st, max, at, 0, Cut{b, SNil{}, 0, at, brk.x(b), 0}))
+    case Piece{+st, +at, +k, text, +w}:
+      cut.piece.if(U32.is_eq(k, 0), ff, max, Piece{st, at, k, text, w}, b)
 
 def split_all(+ff: Face.Fonts, ps: List<&2, Piece>, +max: U32, b: Brk) -> Brk:
   match ps:
@@ -961,8 +1051,8 @@ def chix(+ff: Face.Fonts, s: String, +st: Style, +x64: U32, +cx: U32, +i: U32, +
     case SNil{} False{}:
       i
     case SCon{Chr{+c}, rest} False{}:
-      +j = joins(ff, st, prev, c)
-      +a = pick(U32, j, 0, adv(ff, st, c))
+      +j = sticks(ff, st, prev, c)
+      +a = adv.j(ff, st, prev, c)
       +before = Bool.not(j) && (x64 < cx + a / 2 : U32)
       chix(ff, rest, st, x64, pick(U32, before, cx, (cx + a : U32)), pick(U32, before, i, (i + 1 : U32)), c, before)
 
@@ -1055,7 +1145,7 @@ def char.pair(s: String, +n: Nat, +prev: U32) -> U32 & U32:
 def pair.joins(+ff: Face.Fonts, +st: Style, r: U32 & U32) -> Bool:
   match r:
     case (+a, +b):
-      Bool.not(joins(ff, st, a, b))
+      Bool.not(sticks(ff, st, a, b))
 
 # Inside a fragment (not at its start), the stop is decided by its characters at i - 1 and i.
 def stop.val(inside: Bool, +ff: Face.Fonts, +i: U32, +st: Style, +at: U32, text: String) -> Bool:

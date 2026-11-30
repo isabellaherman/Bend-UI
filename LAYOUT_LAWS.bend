@@ -518,3 +518,55 @@ law a_layer_in_a_scrolled_part_covers:
 # least 2 px for glyph ink.
 law reach_of_a_look:
   {(Layout.reach(View.look([], [View.ring{2, 0, 1}], [], [View.on_focus{[View.ring{3, 0, 2}], []}])), Layout.reach(View.look([], [], [], []))) == (5, 2) : U32 & U32}
+
+# ---------- The ground, chips, reach with the fonts ----------
+
+def env.dark() -> Layout.Env:
+  Layout.Env{Text.fbox{Face.on_dark(F())}, 0, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 400, 300, Layout.colors.light(), False{}, True{}}
+
+# LAW: the ground is part of what an entry was placed with: a part laid with the fonts on a light
+# ground, then with the same fonts on a dark one (the cache carried), is placed again.
+law a_new_ground_places_a_part_again:
+  {Layout.out.misses(Ev, run(box([], [View.part{20, 1}]), env.dark(), Layout.out.cache(Ev, run(box([], [View.part{20, 1}]), env(), Layout.cache0(Ev))))) == 1 : U32}
+
+type R4 is Data:
+  R4{x: U32, y: U32, w: U32, h: U32}
+
+def rect.or(+a: R4, +b: R4) -> R4:
+  match a:
+    case R4{+x, +y, +w, +h}:
+      pick(R4, U32.is_eq(w, 0), b, R4{x, y, w, h})
+
+def r4.t(+r: R4) -> U32 & (U32 & (U32 & U32)):
+  match r:
+    case R4{x, y, w, h}:
+      (x, (y, (w, h)))
+
+# The first fill drawn inside an Offset, anywhere in a display list: its corner (the offsets added),
+# width and height.
+def chip.rect(items: List<&2, Paint.Item>, +dx: U32, +dy: U32) -> R4:
+  match items:
+    case Nil{}:
+      R4{0, 0, 0, 0}
+    case Con{Paint.Offset{+x, +y, Con{Paint.Fill{fx, fy, +w, +h, r, c, a}, ir}}, rest}:
+      R4{(dx + x : U32), (dy + y : U32), w, h}
+    case Con{Paint.Offset{+x, +y, inner}, rest}:
+      rect.or(chip.rect(inner, (dx + x : U32), (dy + y : U32)), chip.rect(rest, dx, dy))
+    case Con{i, rest}:
+      chip.rect(rest, dx, dy)
+
+def chipped() -> View.Node<Ev>:
+  View.flow{"p", [], View.look([], [], [], []), [View.plain{"A "}, View.span{"code", [], [View.size{12}], View.skin([View.bg{5}]), "B"}, View.plain{" C"}]}
+
+# LAW: a chip is drawn as CSS draws an inline background: across its span's text and the span's side
+# pads (4 px each, room the text around it keeps: after "A " at 707/64 px, the chip is 4 + 461/64 + 4
+# px wide; the flow is 2387/64 px), on the span's own font box (12 px: ascent 10 above the paragraph's
+# baseline at 12, descent 2 below).
+law a_chip_is_its_span_font_box_and_pads:
+  {(r4.t(chip.rect(Layout.laid.items(Ev, lay(chipped())), 0, 0)), wh(lay(chipped()))) == ((11, (2, (16, 12))), (38, 18)) : (U32 & (U32 & (U32 & U32))) & (U32 & U32)}
+
+# LAW: reach with the fonts (the law font: every glyph a 600-unit box at most 800 above the baseline
+# and 200 below, per 1000): 13 px text in 18 px lines reaches 2 px outside its box; a ring's width and
+# offset count when larger.
+law reach_with_the_fonts:
+  {(Layout.reach.pen(Text.fbox{F()}, View.pen0(), View.look([], [], [], [])), Layout.reach.pen(Text.fbox{F()}, View.pen0(), View.look([], [View.ring{3, 0, 4}], [], []))) == (2, 7) : U32 & U32}
