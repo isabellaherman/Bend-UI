@@ -152,7 +152,7 @@ def misses(+n: View.Node<Ev>, +c: Layout.Cache<Ev>) -> U32:
 
 # A cache whose entry for part 3 holds a Laid no layout makes: what comes out is what the cache held.
 def fake() -> Layout.Laid<Ev>:
-  Layout.Laid{30, 5, Nil{}, [Layout.Box{0, 0, 30, 5, Layout.node{"from the cache"}}], Nil{}, Nil{}}
+  Layout.Laid{30, 5, Nil{}, [Layout.Box{0, 0, 30, 5, Layout.node{"from the cache"}}], Nil{}, Nil{}, Layout.Rk0{}, Nil{}}
 
 def plant.entry(+m: Maybe<&2, Layout.Entry<Ev>>, +pa: IMap.IMap<&2, Layout.Entry<Ev>>) -> IMap.IMap<&2, Layout.Entry<Ev>>:
   match m:
@@ -570,3 +570,125 @@ law a_chip_is_its_span_font_box_and_pads:
 # offset count when larger.
 law reach_with_the_fonts:
   {(Layout.reach.pen(Text.fbox{F()}, View.pen0(), View.look([], [], [], [])), Layout.reach.pen(Text.fbox{F()}, View.pen0(), View.look([], [View.ring{3, 0, 4}], [], []))) == (2, 7) : U32 & U32}
+
+# ---------- By ancestry: chain, above, locate, ink ----------
+
+def ids(xs: List<&2, Layout.Abs<Ev>>) -> List<&2, U32>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case Con{Layout.Abs{x, y, w, h, what}, rest}:
+      Layout.what.id(Ev, what) <> ids(rest)
+
+def rect.l(+m: Maybe<&2, Layout.Rect>) -> List<&2, U32>:
+  match m:
+    case Some{Layout.Rect{x, y, w, h}}:
+      [x, y, w, h]
+    case None{}:
+      Nil{}
+
+def abs.l(+m: Maybe<&2, Layout.Abs<Ev>>) -> List<&2, U32>:
+  match m:
+    case Some{Layout.Abs{x, y, w, h, what}}:
+      [x, y, w, h, Layout.what.id(Ev, what)]
+    case None{}:
+      Nil{}
+
+# A clickable box w by h with id `id` (a mark around a div with a click), a focus ring 2 px wide 1 px
+# off its edge.
+def bx(+id: U32, +w: U32, +h: U32, +kids: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  View.mark{id, View.el{"div", [Web.on{Web.click{go{}}}], View.look([View.width{View.fix{w}}, View.height{View.fix{h}}], [View.bg{1}], [], [View.on_focus{[View.ring{2, 5, 1}], []}]), kids}}
+
+def clickable(+id: U32, +ls: List<&2, View.LaySet>, +kids: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  View.mark{id, View.el{"div", [Web.on{Web.click{go{}}}], View.look(ls, [], [], []), kids}}
+
+def at6(+y: U32) -> Layout.Env:
+  env.full(0, 0, 0, 0, IMap.set(&2, Layout.Scrolled, IMap.new(&2, Layout.Scrolled), 6, Layout.Scrolled{0, y, False{}}), False{})
+
+def chain.at(+n: View.Node<Ev>, +e: Layout.Env, +x: U32, +y: U32) -> List<&2, U32>:
+  ids(Layout.chain(Ev, Layout.out.laid(Ev, run(n, e, Layout.cache0(Ev))), x, y))
+
+# LAW: in a stack, a small box over a big sibling: a click on the small one bubbles to the stack, not
+# to the sibling under it (the web's chain: 2, then 3).
+law chain_in_a_stack_skips_the_sibling_below:
+  {chain.at(clickable(3, [View.dir{View.stack{}}], [bx(1, 200, 100, []), bx(2, 80, 40, [])]), env(), 10, 10) == [2, 3] : List<&2, U32>}
+
+# LAW: a child wider than its parent: a click on its part outside the parent still bubbles to the parent.
+law chain_of_a_child_wider_than_its_parent:
+  {chain.at(bx(4, 100, 40, [bx(5, 160, 20, [])]), env(), 130, 5) == [5, 4] : List<&2, U32>}
+
+def clipped.row() -> View.Node<Ev>:
+  clickable(9, [], [View.scroll{"div", [], View.look([View.width{View.fix{100}}, View.height{View.fix{60}}], [], [], []), 6, View.vertical{}, False{}, [clickable(7, [View.width{View.fix{100}}, View.height{View.fix{40}}, View.pad{20, 0, 0, 0}], [bx(8, 60, 20, [])]), fixed(100, 80)]}])
+
+# LAW: a button half clipped by its scroll (scrolled 30 px: it shows from -10 to 10): a click on what
+# shows bubbles through the row and the scroll to the container outside the scroll.
+law chain_out_of_a_scroll:
+  {chain.at(clipped.row(), at6(30), 5, 5) == [8, 7, 6, 9] : List<&2, U32>}
+
+def dropdown(+open: Bool) -> View.Node<Ev>:
+  clickable(12, [], pick(List<&2, View.Node<Ev>>, open, [bx(10, 100, 24, []), View.layer{1, View.below{10, View.start{}, 0}, bx(11, 120, 30, [])}], [bx(10, 100, 24, [])]))
+
+# LAW: a menu item in a layer written inside a dropdown bubbles to the dropdown (the layer's parent is
+# where it is written), not to the opener it is anchored to (10).
+law chain_from_a_layer_to_where_it_is_written:
+  {chain.at(dropdown(True{}), env(), 5, 29) == [11, 12] : List<&2, U32>}
+
+# LAW: a layer written inside a button: the button is its item's ancestor (`above`), though the layer
+# is placed over the screen.
+law a_layer_in_a_button_has_the_button_above:
+  {ids(Layout.above(Ev, lay(clickable(20, [View.width{View.fix{80}}, View.height{View.fix{20}}], [View.layer{1, View.below{20, View.start{}, 0}, bx(21, 60, 30, [])}])), 21)) == [20] : List<&2, U32>}
+
+# A virtual scroll #8 of rows in marks 50 and 51 (parts 20 and 21: boxes 100 by 30).
+def vmarked() -> View.Node<Ev>:
+  View.scroll{"div", [], View.look([View.width{View.fix{100}}, View.height{View.fix{50}}], [], [], []), 8, View.vertical{}, False{}, [View.mark{50, View.part{20, 1}}, View.mark{51, View.part{21, 1}}]}
+
+# LAW: a virtual row's ancestor is its scroll; a click on it bubbles from its mark to the scroll.
+law a_virtual_row_is_inside_its_scroll:
+  {(ids(Layout.above(Ev, lay(vmarked()), 51)), chain.at(vmarked(), env(), 5, 35)) == ([8], [51, 8]) : List<&2, U32> & List<&2, U32>}
+
+def in.box(+y: U32) -> View.Node<Ev>:
+  bx(70, 100, 50, [View.part{50, 1}])
+
+def at7(+y: U32) -> Layout.Env:
+  env.full(0, 0, 0, 0, IMap.set(&2, Layout.Scrolled, IMap.new(&2, Layout.Scrolled), 7, Layout.Scrolled{0, y, False{}}), False{})
+
+def reused(+y: U32) -> Layout.Laid<Ev>:
+  Layout.out.laid(Ev, run(in.box(y), at7(y), Layout.out.cache(Ev, run(in.box(0), at7(0), Layout.cache0(Ev)))))
+
+# LAW: a part reused from the cache keeps its ancestry and its ink, and after a scroll offset change
+# too: scroll #7 (part 50) is inside box 70, whose ink is its fill (100 by 50); the scroll paints
+# nothing of its own (its boxes have no fill), so its ink is None.
+law ancestry_and_ink_after_reuse:
+  {(ids(Layout.above(Ev, reused(0), 7)), rect.l(Layout.ink(Ev, reused(0), 70)), rect.l(Layout.ink(Ev, reused(0), 7)), ids(Layout.above(Ev, reused(25), 7)), rect.l(Layout.ink(Ev, reused(25), 70))) == ([70], [0, 0, 100, 50], [], [70], [0, 0, 100, 50]) : List<&2, U32> & (List<&2, U32> & (List<&2, U32> & (List<&2, U32> & List<&2, U32>)))}
+
+# Three nodes whose ink passes their box (law font: a glyph is a box 600 units wide, 800 above the
+# baseline): nowrap text wider than a fixed 40 px box; 28 px italic in 12 px lines; a 20 px text with
+# a combining mark the font lacks.
+def over.n(+id: U32, +ls: List<&2, View.LaySet>, +ks: List<&2, View.InkSet>, +t: String) -> View.Node<Ev>:
+  box([View.pad{0, 0, 0, 20}], [View.mark{id, View.el{"span", [Web.on{Web.click{go{}}}], View.look(ls, [], ks, []), [View.text{t}]}}])
+
+# LAW: `ink` holds the glyphs' own ink (their masks' boxes), past the box when the text passes it: the
+# nowrap text 70 px wide from a box of 40 at x 20; the italic 28 px glyphs and the 20 px "x" with its
+# mark where the law font's ink is (the real fonts' tall glyphs passing their lines are checked with
+# the real fonts, in the report's scan).
+law ink_of_text_that_overflows_its_box:
+  {(rect.l(Layout.ink(Ev, lay(over.n(81, [View.width{View.fix{40}}], [View.wrapping{View.nowrap{}}], "Wwwwwwww")), 81)), rect.l(Layout.ink(Ev, lay(over.n(82, [], [View.face{Face.italic()}, View.size{28}, View.line{View.lh_px{12}}], "fjg")), 82)), rect.l(Layout.ink(Ev, lay(over.n(83, [], [View.size{20}], String.concat(["x", SCon{Chr{8400}, SNil{}}]))), 83))) == ([20, 9, 70, 3], [20, 8, 49, 6], [20, 16, 28, 4]) : List<&2, U32> & (List<&2, U32> & List<&2, U32>)}
+
+def far.field() -> View.Node<Ev>:
+  View.scroll{"div", [], View.look([View.width{View.fix{100}}, View.height{View.fix{50}}], [], [], []), 6, View.vertical{}, False{}, [fixed(100, 200), View.field{"input", [Web.on{Web.input{go{}}}], View.look([View.width{View.fix{100}}, View.height{View.fix{20}}], [], [], []), 40, "A", "", 1}]}
+
+# LAW: a field scrolled out of view is not found (it does not show) but is located: its box at y 200,
+# with its field spot.
+law locate_a_field_scrolled_out_of_view:
+  {(abs.l(Layout.find(Ev, lay(far.field()), 40)), abs.l(Layout.locate(Ev, lay(far.field()), 40))) == ([], [0, 200, 100, 20, 40]) : List<&2, U32> & List<&2, U32>}
+
+def ring.below() -> View.Node<Ev>:
+  View.scroll{"div", [], View.look([View.width{View.fix{100}}, View.height{View.fix{50}}], [], [], []), 6, View.vertical{}, False{}, [fixed(100, 50), bx(41, 100, 20, [])]}
+
+def ring.laid() -> Layout.Laid<Ev>:
+  Layout.out.laid(Ev, run(ring.below(), env.full(0, 41, 0, 0, IMap.new(&2, Layout.Scrolled), False{}), Layout.cache0(Ev)))
+
+# LAW: a focused button whose box is just below its scroll's viewport: `find` says it does not show, but
+# 3 px of its ring do (1 px off, 2 px wide: from y 47), and `ink` says so.
+law ink_of_a_ring_just_outside_its_clip:
+  {(abs.l(Layout.find(Ev, ring.laid(), 41)), rect.l(Layout.ink(Ev, ring.laid(), 41))) == ([], [0, 47, 100, 3]) : List<&2, U32> & List<&2, U32>}

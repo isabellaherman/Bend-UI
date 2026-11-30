@@ -64,3 +64,13 @@ def L.reach_of_a_look(): {==}
 def L.a_new_ground_places_a_part_again(): {==}
 def L.a_chip_is_its_span_font_box_and_pads(): {==}
 def L.reach_with_the_fonts(): {==}
+def L.chain_in_a_stack_skips_the_sibling_below(): {==}
+def L.chain_of_a_child_wider_than_its_parent(): {==}
+def L.chain_out_of_a_scroll(): {==}
+def L.chain_from_a_layer_to_where_it_is_written(): {==}
+def L.a_layer_in_a_button_has_the_button_above(): {==}
+def L.a_virtual_row_is_inside_its_scroll(): {==}
+def L.ancestry_and_ink_after_reuse(): {==}
+def L.ink_of_text_that_overflows_its_box(): {==}
+def L.locate_a_field_scrolled_out_of_view(): {==}
+def L.ink_of_a_ring_just_outside_its_clip(): {==}

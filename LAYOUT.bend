@@ -244,6 +244,26 @@
 # under a point, `find` gives a box by id only when it shows (a layer anchored to a box that does not
 # show is not drawn), both from the root's Laid. Order: front to back (a child before its parent, a
 # later sibling before an earlier one, layers before the tree, a higher z first).
+# Laid also carries `nodes`, the spot nodes nested as the view tree nests them (a layer under the node
+# it is written in, as the DOM has it), and `ink`, where all of a node's paint reaches (its own, its
+# children's, what overflows its box: glyph ink from the masks' boxes), both kept with a cached part
+# and computed bottom-up at place time. Which one the stage uses for what:
+# - `at_point(laid, x, y)`: everything that can be hit under a point, front to back (hover, the wheel's
+#   scroll, the cursor).
+# - `chain(laid, x, y)`: at_point's front-most hit, mark, field or scroll, then its ancestors: the path
+#   a click or a key bubbles along (as on the web: by ancestry, not by boxes holding the point).
+# - `above(laid, id)`: a node's ancestors, innermost first, by the view tree, whether they show or not
+#   (the scrolls to move to bring a focused node into view; "inside this node").
+# - `find(laid, id)`: a node's box only when it shows (an anchor for a layer; a target on screen).
+# - `locate(laid, id)`: a node's box and spot whether or not it shows (a focused field scrolled out of
+#   view still takes keys; scrolling it into view).
+# - `ink(laid, id)`: the rectangle to repaint when a node's state changes (`Paint.patch` over the
+#   union of its ink before and after), cut by the clips around it; None when nothing of it can show.
+#   `reach.at` stays for a bound without a layout.
+# A node is named by its id; a mark and the box it names share one, and count as one node (the box's
+# own spot, with its handlers, is the one kept). A virtual row out of view is not placed: none of
+# these find it. These read `nodes` in one walk each (a few microseconds at 12,800 rows).
+#
 # A layer's box covers what is behind it, as its element takes the event on the web: each placed
 # layer's spots end with a `cover` box at its root box (its laid w x h where its anchor put it), and
 # `at_point` stops at the first cover under the point: it lists the spots of the front layer under the
@@ -299,6 +319,7 @@ import ./TEXT.bend as Text
 import ./GLYPH.bend as Glyph
 import ./ICON.bend as Icon
 import ./TTF.bend as TTF
+import ./MASK.bend as Mask
 
 # ---------- Types ----------
 
@@ -357,12 +378,33 @@ type Spot<-Ev: Data> is Data:
 # A layer found in the tree, waiting to be placed over it: its z, anchor, measured child, and the
 # color and backdrop in force where it was written.
 type Pend<-Ev: Data> is Data:
-  Pend{z: U32, at: View.Anchor, kid: List<&2, M<Ev>>, col: U32, under: U32}
+  Pend{z: U32, at: View.Anchor, kid: List<&2, M<Ev>>, col: U32, under: U32, n: U32}
+
+# Where paint reaches: a rectangle (signed, x1 and y1 past the last pixel) or nothing. `Rmore` is never
+# made: it makes the type recursive, so a value is one word wherever it is kept.
+type Rk is Data:
+  Rk0{}
+  Rk{x0: U32, y0: U32, x1: U32, y1: U32}
+  Rmore{r: Rk}
+
+# The nodes that have a spot (a hit with handlers, a mark, a field, a scroll), nested as the view
+# tree nests them: a node's `kids` are the spot nodes inside it. Coordinates as the spots': from the
+# corner of the Laid that holds them, NShift and NCut as Shift and Cut. `ink` is all a node paints
+# (its children included, cut by its own clip), in the same coordinates. NHole marks where a layer
+# was written (numbered in tree order, as the Laid's `pend`); NLay is a placed layer (its number k,
+# and `base`, the number its own first hole gets), at the root.
+type Nd<-Ev: Data> is Data:
+  Nd{x: U32, y: U32, w: U32, h: U32, what: What<Ev>, ink: Rk, kids: List<&2, Nd<Ev>>}
+  NShift{dx: U32, dy: U32, kids: List<&2, Nd<Ev>>}
+  NCut{x: U32, y: U32, w: U32, h: U32, kids: List<&2, Nd<Ev>>}
+  NHole{}
+  NLay{k: U32, base: U32, kids: List<&2, Nd<Ev>>}
 
 # A node laid out: its size, its display list and its spots, both from its own top left corner, the
-# layers found inside it, and the scrolls in it (so a part reused whole still reports its scrolls).
+# layers found inside it, the scrolls in it (so a part reused whole still reports its scrolls), where
+# all its paint reaches (`ink`, its children's included) and its spot nodes by ancestry (`nodes`).
 type Laid<-Ev: Data> is Data:
-  Laid{w: U32, h: U32, items: List<&2, Paint.Item>, spots: List<&2, Spot<Ev>>, pend: List<&2, Pend<Ev>>, scrolls: List<&2, ScrollOut>}
+  Laid{w: U32, h: U32, items: List<&2, Paint.Item>, spots: List<&2, Spot<Ev>>, pend: List<&2, Pend<Ev>>, scrolls: List<&2, ScrollOut>, ink: Rk, nodes: List<&2, Nd<Ev>>}
 
 # The measured tree. Mt: a text. Mb: a box (el, flow, icon, field, scroll by its body), with its id
 # (own, or its mark's), events, whether it is disabled, its look and pen, and its intrinsic widths.
@@ -1273,36 +1315,155 @@ def shift(-Ev: Data, +x: U32, +y: U32, +ss: List<&2, Spot<Ev>>, +rest: List<&2, 
 # ---------- Laid ----------
 
 def laid0(-Ev: Data) -> Laid<Ev>:
-  Laid{0, 0, Nil{}, Nil{}, Nil{}, Nil{}}
+  Laid{0, 0, Nil{}, Nil{}, Nil{}, Nil{}, Rk0{}, Nil{}}
+
+def laid.ink(-Ev: Data, +l: Laid<Ev>) -> Rk:
+  match l:
+    case Laid{w, h, i, s, p, so, ik, nd}:
+      ik
+
+def laid.nodes(-Ev: Data, +l: Laid<Ev>) -> List<&2, Nd<Ev>>:
+  match l:
+    case Laid{w, h, i, s, p, so, ik, nd}:
+      nd
+
+# ---------- Ink: where paint reaches ----------
+
+def rk.lt(+a: U32, +b: U32) -> Bool:
+  Paint.lt_signed(a, b)
+
+def rk.min(+a: U32, +b: U32) -> U32:
+  pick(U32, rk.lt(a, b), a, b)
+
+def rk.max(+a: U32, +b: U32) -> U32:
+  pick(U32, rk.lt(a, b), b, a)
+
+def rk.mk(+x0: U32, +y0: U32, +x1: U32, +y1: U32) -> Rk:
+  pick(Rk, rk.lt(x0, x1) && rk.lt(y0, y1), Rk{x0, y0, x1, y1}, Rk0{})
+
+def rk.box(+x: U32, +y: U32, +w: U32, +h: U32) -> Rk:
+  rk.mk(x, y, (x + w : U32), (y + h : U32))
+
+# Everything: the clip around a node that nothing clips.
+def rk.all() -> Rk:
+  Rk{2147483648, 2147483648, 2147483647, 2147483647}
+
+def rk.union(+a: Rk, +b: Rk) -> Rk:
+  match a b:
+    case Rk{+a0, +a1, +a2, +a3} Rk{+b0, +b1, +b2, +b3}:
+      Rk{rk.min(a0, b0), rk.min(a1, b1), rk.max(a2, b2), rk.max(a3, b3)}
+    case Rk{+a0, +a1, +a2, +a3} _:
+      Rk{a0, a1, a2, a3}
+    case _ Rk{+b0, +b1, +b2, +b3}:
+      Rk{b0, b1, b2, b3}
+    case _ _:
+      Rk0{}
+
+def rk.shift(+a: Rk, +dx: U32, +dy: U32) -> Rk:
+  match a:
+    case Rk{+a0, +a1, +a2, +a3}:
+      Rk{(a0 + dx : U32), (a1 + dy : U32), (a2 + dx : U32), (a3 + dy : U32)}
+    case _:
+      Rk0{}
+
+# The part of a inside c.
+def rk.meet(+a: Rk, +c: Rk) -> Rk:
+  match a c:
+    case Rk{+a0, +a1, +a2, +a3} Rk{+c0, +c1, +c2, +c3}:
+      rk.mk(rk.max(a0, c0), rk.max(a1, c1), rk.min(a2, c2), rk.min(a3, c3))
+    case _ _:
+      Rk0{}
+
+def rk.cut(+a: Rk, +x: U32, +y: U32, +w: U32, +h: U32) -> Rk:
+  rk.meet(a, Rk{x, y, (x + w : U32), (y + h : U32)})
+
+def marks.ink(ms: List<&2, Paint.Placed>, +dx: U32, +dy: U32) -> Rk:
+  match ms:
+    case Nil{}:
+      Rk0{}
+    case Con{Paint.Placed{+gx, +gy, Mask.Mask{+mx, +my, +mw, +mh, ss}}, rest}:
+      rk.union(rk.box((dx + gx + mx : U32), (dy + gy + my : U32), mw, mh), marks.ink(rest, dx, dy))
+
+# Where a display list's paint reaches (fills, rings, glyph masks, through offsets and clips; strokes
+# are not read: an icon adds its own box). Used on a leaf's own items only (a text, a flow, a field, a
+# box's own skin), never on its children's: those keep their own `ink`.
+def items.ink(items: List<&2, Paint.Item>, +dx: U32, +dy: U32) -> Rk:
+  match items:
+    case Nil{}:
+      Rk0{}
+    case Con{Paint.Fill{+x, +y, +w, +h, r, c, a}, rest}:
+      rk.union(rk.box((dx + x : U32), (dy + y : U32), w, h), items.ink(rest, dx, dy))
+    case Con{Paint.Ring{+x, +y, +w, +h, r, wd, c, a}, rest}:
+      rk.union(rk.box((dx + x : U32), (dy + y : U32), w, h), items.ink(rest, dx, dy))
+    case Con{Paint.Glyphs{c, a, ms}, rest}:
+      rk.union(marks.ink(ms, dx, dy), items.ink(rest, dx, dy))
+    case Con{Paint.Offset{+x, +y, inner}, rest}:
+      rk.union(items.ink(inner, (dx + x : U32), (dy + y : U32)), items.ink(rest, dx, dy))
+    case Con{Paint.Clip{+x, +y, +w, +h, r, inner}, rest}:
+      rk.union(rk.cut(items.ink(inner, dx, dy), (dx + x : U32), (dy + y : U32), w, h), items.ink(rest, dx, dy))
+    case Con{i, rest}:
+      items.ink(rest, dx, dy)
+
+def nshift(-Ev: Data, +x: U32, +y: U32, +ns: List<&2, Nd<Ev>>, +rest: List<&2, Nd<Ev>>) -> List<&2, Nd<Ev>>:
+  pick(List<&2, Nd<Ev>>, is_nil(Nd<Ev>, ns), rest, NShift{x, y, ns} <> rest)
+
+# A node's own spot node (a hit with handlers, as `spot.own`) around its kids, or the kids alone.
+def own.node(-Ev: Data, +on: List<&2, Web.DomEvent<Ev>>, +id: U32, +off: Bool, +w: U32, +h: U32, +ink: Rk, +kids: List<&2, Nd<Ev>>) -> List<&2, Nd<Ev>>:
+  pick(List<&2, Nd<Ev>>, Bool.not(off) && Bool.not(is_nil(Web.DomEvent<Ev>, on)), [Nd{0, 0, w, h, hit{id, on}, ink, kids}], kids)
+
+# Hit boxes (a flow's links) as leaf nodes.
+def hits.nodes(-Ev: Data, ss: List<&2, Spot<Ev>>) -> List<&2, Nd<Ev>>:
+  match ss:
+    case Nil{}:
+      Nil{}
+    case Con{Box{+x, +y, +w, +h, +what}, rest}:
+      Nd{x, y, w, h, what, rk.box(x, y, w, h), Nil{}} <> hits.nodes(Ev, rest)
+    case Con{sp, rest}:
+      hits.nodes(Ev, rest)
+
+def kids.ink(-Ev: Data, ls: List<&2, Laid<Ev>>, +xs: List<&2, U32>, +ys: List<&2, U32>, +dx: U32, +dy: U32) -> Rk:
+  match ls xs ys:
+    case Con{+l, rest} Con{+x, xr} Con{+y, yr}:
+      rk.union(rk.shift(laid.ink(Ev, l), (x + dx : U32), (y + dy : U32)), kids.ink(Ev, rest, xr, yr, dx, dy))
+    case _ _ _:
+      Rk0{}
+
+# Children's nodes, in tree order (the order of their layers in `pend`).
+def kids.nodes(-Ev: Data, ls: List<&2, Laid<Ev>>, +xs: List<&2, U32>, +ys: List<&2, U32>, +dx: U32, +dy: U32) -> List<&2, Nd<Ev>>:
+  match ls xs ys:
+    case Con{+l, rest} Con{+x, xr} Con{+y, yr}:
+      nshift(Ev, (x + dx : U32), (y + dy : U32), laid.nodes(Ev, l), kids.nodes(Ev, rest, xr, yr, dx, dy))
+    case _ _ _:
+      Nil{}
 
 def laid.w(-Ev: Data, +l: Laid<Ev>) -> U32:
   match l:
-    case Laid{w, h, i, s, p, so}:
+    case Laid{w, h, i, s, p, so, ik, nd}:
       w
 
 def laid.h(-Ev: Data, +l: Laid<Ev>) -> U32:
   match l:
-    case Laid{w, h, i, s, p, so}:
+    case Laid{w, h, i, s, p, so, ik, nd}:
       h
 
 def laid.items(-Ev: Data, +l: Laid<Ev>) -> List<&2, Paint.Item>:
   match l:
-    case Laid{w, h, i, s, p, so}:
+    case Laid{w, h, i, s, p, so, ik, nd}:
       i
 
 def laid.spots(-Ev: Data, +l: Laid<Ev>) -> List<&2, Spot<Ev>>:
   match l:
-    case Laid{w, h, i, s, p, so}:
+    case Laid{w, h, i, s, p, so, ik, nd}:
       s
 
 def laid.pend(-Ev: Data, +l: Laid<Ev>) -> List<&2, Pend<Ev>>:
   match l:
-    case Laid{w, h, i, s, p, so}:
+    case Laid{w, h, i, s, p, so, ik, nd}:
       p
 
 def laid.scrolls(-Ev: Data, +l: Laid<Ev>) -> List<&2, ScrollOut>:
   match l:
-    case Laid{w, h, i, s, p, so}:
+    case Laid{w, h, i, s, p, so, ik, nd}:
       so
 
 def first(-Ev: Data, +ls: List<&2, Laid<Ev>>) -> Laid<Ev>:
@@ -2824,7 +2985,7 @@ def text.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +me: Text.Meas, +p: Vi
   +pa = Text.lines(me, bw, lh)
   +bh = pick(U32, hh, h, para.h(pa))
   +gi = para.items(Ev, para.lines(pa), Tint{IMap.new(&2, SpanAt<Ev>), col, op, ff}, bw, pen.align(p), 0, 0, lh, baseline(ff, pen.face(p), pen.size(p), lh), GI{Nil{}, gc})
-  LG{Laid{bw, bh, gi.items(gi), pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), bw, pen.align(p), 0, 0, lh, [Box{0, 0, bw, bh, node{"text"}}]), Nil{}), Nil{}, Nil{}}, gi.gc(gi)}
+  LG{Laid{bw, bh, gi.items(gi), pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), bw, pen.align(p), 0, 0, lh, [Box{0, 0, bw, bh, node{"text"}}]), Nil{}), Nil{}, Nil{}, items.ink(gi.items(gi), 0, 0), Nil{}}, gi.gc(gi)}
 
 # ---------- Flow ----------
 
@@ -2913,7 +3074,9 @@ def flow.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +tag: String, +id: U32
   +items = box.items(sk, bw, bh, flow.chips(Ev, ff, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, baseline(ff, pen.face(p), pen.size(p), lh), gi.items(texts)))
   +own = spot.own(Ev, on, id, off, bw, bh, spot.trace(Ev, tr, tag, bw, bh, Nil{}))
   +lines = pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), geo.iw(g), al, dx, dy, lh, own), own)
-  LG{Laid{bw, bh, items, pick(List<&2, Spot<Ev>>, off, lines, flow.hits(Ev, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, lines)), Nil{}, Nil{}}, gi.gc(texts)}
+  +ink = items.ink(items, 0, 0)
+  +links = pick(List<&2, Nd<Ev>>, off, Nil{}, hits.nodes(Ev, flow.hits(Ev, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, Nil{})))
+  LG{Laid{bw, bh, items, pick(List<&2, Spot<Ev>>, off, lines, flow.hits(Ev, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, lines)), Nil{}, Nil{}, ink, own.node(Ev, on, id, off, bw, bh, ink, links)}, gi.gc(texts)}
 
 # ---------- Field ----------
 
@@ -2997,7 +3160,8 @@ def field.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +tag: String, +id: U3
   +inner = pick(List<&2, Paint.Item>, fo && Bool.not(empty) && (a < b : U32), sel.items(pa, a, b, U32.max(iw, para.w(pa)), lh, co, texts), texts)
   +items = box.items(skin.noclip(sk), bw, bh, [Paint.Clip{lay.left(l), lay.top(l), iw, ih, 0, [Paint.Offset{tx, ty, inner}]}])
   +own = opt(Spot<Ev>, Bool.not(off), Box{0, 0, bw, bh, field{id, on, pa, tx, ty}}, spot.trace(Ev, tr, tag, bw, bh, Nil{}))
-  LG{Laid{bw, bh, items, pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), iw, View.text_start{}, tx, ty, lh, own), own), Nil{}, Nil{}}, gi.gc(gt)}
+  +ink = items.ink(items, 0, 0)
+  LG{Laid{bw, bh, items, pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), iw, View.text_start{}, tx, ty, lh, own), own), Nil{}, Nil{}, ink, opt(Nd<Ev>, Bool.not(off), Nd{0, 0, bw, bh, field{id, on, pa, tx, ty}, ink, Nil{}}, Nil{})}, gi.gc(gt)}
 
 # ---------- Icon, box, scroll, mark ----------
 
@@ -3005,7 +3169,9 @@ def field.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +tag: String, +id: U3
 def icon.laid(-Ev: Data, +id: U32, +on: List<&2, Web.DomEvent<Ev>>, +off: Bool, +lk: View.Look, +name: String, +g: Geo, +sk: View.Skin, +col: U32, +op: U32, +tr: Bool) -> Laid<Ev>:
   +bw = geo.w(g)
   +bh = box_h(look.lay(lk), 0, geo.hh(g), geo.h(g))
-  Laid{bw, bh, box.items(sk, bw, bh, icon_items(name, bw, bh, col, ((op * skin.op(sk) + 127) / 255 : U32), Nil{})), spot.own(Ev, on, id, off, bw, bh, spot.trace(Ev, tr, "icon " ++ name, bw, bh, Nil{})), Nil{}, Nil{}}
+  +sz = U32.min(bw, bh)
+  +ink = rk.union(items.ink(box.items(sk, bw, bh, Nil{}), 0, 0), pick(Rk, U32.is_eq(sz, 0), Rk0{}, rk.box(((bw - sz) / 2 - 1 : U32), ((bh - sz) / 2 - 1 : U32), (sz + 2 : U32), (sz + 2 : U32))))
+  Laid{bw, bh, box.items(sk, bw, bh, icon_items(name, bw, bh, col, ((op * skin.op(sk) + 127) / 255 : U32), Nil{})), spot.own(Ev, on, id, off, bw, bh, spot.trace(Ev, tr, "icon " ++ name, bw, bh, Nil{})), Nil{}, Nil{}, ink, own.node(Ev, on, id, off, bw, bh, ink, Nil{})}
 
 # A clipped box's children are hit only where they are painted: inside the box less its border.
 def el.laid(-Ev: Data, +tag: String, +id: U32, +on: List<&2, Web.DomEvent<Ev>>, +off: Bool, +lk: View.Look, +sk: View.Skin, +g: Geo, +ps: Pos, +ls: List<&2, Laid<Ev>>, +tr: Bool) -> Laid<Ev>:
@@ -3018,7 +3184,12 @@ def el.laid(-Ev: Data, +tag: String, +id: U32, +on: List<&2, Web.DomEvent<Ev>>, 
   +own = spot.own(Ev, on, id, off, bw, bh, spot.trace(Ev, tr, tag, bw, bh, Nil{}))
   +i = skin.inset(sk)
   +ss = pick(List<&2, Spot<Ev>>, skin.clip(sk) && Bool.not(is_nil(Spot<Ev>, ks)), Cut{i, i, sub0(bw, (2 * i : U32)), sub0(bh, (2 * i : U32)), ks} <> own, cat(Spot<Ev>, ks, own))
-  Laid{bw, bh, box.items(sk, bw, bh, kids.items(Ev, ls, pos.xs(ps), pos.ys(ps), dx, dy)), ss, kids.pend(Ev, ls), kids.scrolls(Ev, ls)}
+  +clip = skin.clip(sk)
+  +kink = kids.ink(Ev, ls, pos.xs(ps), pos.ys(ps), dx, dy)
+  +ink = rk.union(items.ink(box.items(skin.noclip(sk), bw, bh, Nil{}), 0, 0), pick(Rk, clip, rk.cut(kink, i, i, sub0(bw, (2 * i : U32)), sub0(bh, (2 * i : U32))), kink))
+  +kn = kids.nodes(Ev, ls, pos.xs(ps), pos.ys(ps), dx, dy)
+  +kn2 = pick(List<&2, Nd<Ev>>, clip && Bool.not(is_nil(Nd<Ev>, kn)), [NCut{i, i, sub0(bw, (2 * i : U32)), sub0(bh, (2 * i : U32)), kn}], kn)
+  Laid{bw, bh, box.items(sk, bw, bh, kids.items(Ev, ls, pos.xs(ps), pos.ys(ps), dx, dy)), ss, kids.pend(Ev, ls), kids.scrolls(Ev, ls), ink, own.node(Ev, on, id, off, bw, bh, ink, kn2)}
 
 def axis.v(+a: View.Axis) -> Bool:
   match a:
@@ -3047,7 +3218,7 @@ def pane.cw(+ax: View.Axis, +vw: U32, +ks: List<&2, KI>) -> U32:
 
 # A scroll's content: its children at their places, as one Laid as wide and tall as the content.
 def content.of(-Ev: Data, +ls: List<&2, Laid<Ev>>, +ps: Pos, +cw: U32) -> Laid<Ev>:
-  Laid{cw, pos.ch(ps), kids.items(Ev, ls, pos.xs(ps), pos.ys(ps), 0, 0), kids.spots(Ev, ls, pos.xs(ps), pos.ys(ps), 0, 0, Nil{}), kids.pend(Ev, ls), kids.scrolls(Ev, ls)}
+  Laid{cw, pos.ch(ps), kids.items(Ev, ls, pos.xs(ps), pos.ys(ps), 0, 0), kids.spots(Ev, ls, pos.xs(ps), pos.ys(ps), 0, 0, Nil{}), kids.pend(Ev, ls), kids.scrolls(Ev, ls), kids.ink(Ev, ls, pos.xs(ps), pos.ys(ps), 0, 0), kids.nodes(Ev, ls, pos.xs(ps), pos.ys(ps), 0, 0)}
 
 # An offset the stage holds, read as signed and clamped to 0..max.
 def sclamp(+v: U32, +max: U32) -> U32:
@@ -3073,7 +3244,9 @@ def pane.laid.at(-Ev: Data, +tag: String, +id: U32, +on: List<&2, Web.DomEvent<E
   +py = lay.top(l)
   +inner = {[Paint.Clip{px, py, vw, vh, 0, [Paint.Offset{(px - ox : U32), (py - oy : U32), laid.items(Ev, cl)}]}] : List<&2, Paint.Item>}
   +own = {Box{px, py, vw, vh, scroll{id, cw, ch, ox, oy}} <> spot.own(Ev, on, id, off, bw, bh, spot.trace(Ev, env.trace(e), tag, bw, bh, Nil{})) : List<&2, Spot<Ev>>}
-  Laid{bw, bh, box.items(skin.noclip(sk), bw, bh, inner), shift(Ev, px, py, [Cut{0, 0, vw, vh, shift(Ev, Paint.neg(ox), Paint.neg(oy), laid.spots(Ev, cl), Nil{})}], own), laid.pend(Ev, cl), ScrollOut{id, vw, vh, cw, ch, ox, oy, (oy - scroll.y(env.scroll(e, id)) : U32)} <> laid.scrolls(Ev, cl)}
+  +ink = rk.union(items.ink(box.items(skin.noclip(sk), bw, bh, Nil{}), 0, 0), rk.cut(rk.shift(laid.ink(Ev, cl), (px - ox : U32), (py - oy : U32)), px, py, vw, vh))
+  +sn = {Nd{px, py, vw, vh, scroll{id, cw, ch, ox, oy}, ink, [NShift{px, py, [NCut{0, 0, vw, vh, nshift(Ev, Paint.neg(ox), Paint.neg(oy), laid.nodes(Ev, cl), Nil{})}]}]} : Nd<Ev>}
+  Laid{bw, bh, box.items(skin.noclip(sk), bw, bh, inner), shift(Ev, px, py, [Cut{0, 0, vw, vh, shift(Ev, Paint.neg(ox), Paint.neg(oy), laid.spots(Ev, cl), Nil{})}], own), laid.pend(Ev, cl), ScrollOut{id, vw, vh, cw, ch, ox, oy, (oy - scroll.y(env.scroll(e, id)) : U32)} <> laid.scrolls(Ev, cl), ink, own.node(Ev, on, id, off, bw, bh, ink, [sn])}
 
 def pane.laid(-Ev: Data, +tag: String, +id: U32, +on: List<&2, Web.DomEvent<Ev>>, +off: Bool, +lk: View.Look, +vert: Bool, +horiz: Bool, +stick: Bool, +g: Geo, +cl: Laid<Ev>, +sk: View.Skin, +e: Env) -> Laid<Ev>:
   +l = look.lay(lk)
@@ -3086,11 +3259,11 @@ def pane.laid(-Ev: Data, +tag: String, +id: U32, +on: List<&2, Web.DomEvent<Ev>>
 
 def mark.laid(-Ev: Data, +id: U32, +l: Laid<Ev>) -> Laid<Ev>:
   match l:
-    case Laid{+w, +h, i, s, p, so}:
-      Laid{w, h, i, cat(Spot<Ev>, s, [Box{0, 0, w, h, mark{id}}]), p, so}
+    case Laid{+w, +h, i, s, p, so, +ik, nd}:
+      Laid{w, h, i, cat(Spot<Ev>, s, [Box{0, 0, w, h, mark{id}}]), p, so, ik, [Nd{0, 0, w, h, mark{id}, ik, nd}]}
 
 def pend.laid(-Ev: Data, +z: U32, +at: View.Anchor, +kid: List<&2, M<Ev>>, +col: U32, +under: U32) -> Laid<Ev>:
-  Laid{0, 0, Nil{}, Nil{}, [Pend{z, at, kid, col, under}], Nil{}}
+  Laid{0, 0, Nil{}, Nil{}, [Pend{z, at, kid, col, under, 0}], Nil{}, Rk0{}, [NHole{}]}
 
 # ---------- The cache ----------
 
@@ -3532,6 +3705,23 @@ def rows.spots(-Ev: Data, ls: List<&2, Laid<Ev>>, rs: List<&2, Row<Ev>>, +cw: U3
     case _ _:
       acc
 
+def rows.ink(-Ev: Data, ls: List<&2, Laid<Ev>>, +cw: U32, +al: View.Align, +y: U32, +gap: U32) -> Rk:
+  match ls:
+    case Nil{}:
+      Rk0{}
+    case Con{+l, rest}:
+      +x = cross(align.code(al), cw, laid.w(Ev, l))
+      rk.union(rk.shift(laid.ink(Ev, l), x, y), rows.ink(Ev, rest, cw, al, (y + laid.h(Ev, l) + gap : U32), gap))
+
+def rows.nodes(-Ev: Data, ls: List<&2, Laid<Ev>>, rs: List<&2, Row<Ev>>, +cw: U32, +al: View.Align, +y: U32, +gap: U32) -> List<&2, Nd<Ev>>:
+  match ls rs:
+    case Con{+l, lr} Con{Row{+mid, k, v, h, w, m, e}, rr}:
+      +x = cross(align.code(al), cw, laid.w(Ev, l))
+      +own = pick(List<&2, Nd<Ev>>, U32.is_ne(mid, 0), [Nd{0, 0, laid.w(Ev, l), laid.h(Ev, l), mark{mid}, laid.ink(Ev, l), laid.nodes(Ev, l)}], laid.nodes(Ev, l))
+      nshift(Ev, x, y, own, rows.nodes(Ev, lr, rr, cw, al, (y + laid.h(Ev, l) + gap : U32), gap))
+    case _ _:
+      Nil{}
+
 # The last pass: the content (rows in view at their places), the new anchor (the first row at the
 # viewport's top, and how far into it the top is), the state kept (rows out of view forgotten).
 def vr.done(-Ev: Data, +vs: VS<Ev>, +l: View.Lay, +g: Geo, +stuck: Bool, +asked: U32, +i0: U32, +i1: U32, +u0: U32, +u1: U32, +ls: List<&2, Laid<Ev>>) -> VD<Ev>:
@@ -3547,7 +3737,7 @@ def vr.done(-Ev: Data, +vs: VS<Ev>, +l: View.Lay, +g: Geo, +stuck: Bool, +asked:
   +ok = (a < vs.n(Ev, vs) : U32)
   +f0 = U32.min(u0, i0)
   +f1 = U32.max(u1, i1)
-  VD{vs.mark(Ev, vs.forget(Ev, vs, f0, f1, i0, i1), i0, i1, cw, a, rows.key.at(Ev, vs, a), ok, (oy - rows.top(Ev, vs, a, gap) : U32), oy), Laid{cw, t, rows.items(Ev, ls, cw, al, top, gap), rows.spots(Ev, ls, rs, cw, al, top, gap, Nil{}), kids.pend(Ev, ls), kids.scrolls(Ev, ls)}, oy}
+  VD{vs.mark(Ev, vs.forget(Ev, vs, f0, f1, i0, i1), i0, i1, cw, a, rows.key.at(Ev, vs, a), ok, (oy - rows.top(Ev, vs, a, gap) : U32), oy), Laid{cw, t, rows.items(Ev, ls, cw, al, top, gap), rows.spots(Ev, ls, rs, cw, al, top, gap, Nil{}), kids.pend(Ev, ls), kids.scrolls(Ev, ls), rows.ink(Ev, ls, cw, al, top, gap), rows.nodes(Ev, ls, rs, cw, al, top, gap)}, oy}
 
 type VD<-Ev: Data> is Data:
   VD{vs: VS<Ev>, cl: Laid<Ev>, oy: U32}
@@ -3971,14 +4161,14 @@ def layer.xy(+at: View.Anchor, +r: Rect, +w: U32, +h: U32, +e: Env) -> U32 & U32
 
 def add.at(-Ev: Data, +base: Laid<Ev>, +x: U32, +y: U32, +l: Laid<Ev>) -> Laid<Ev>:
   match base:
-    case Laid{w, h, items, spots, pend, so}:
-      Laid{w, h, cat(Paint.Item, items, opt(Paint.Item, Bool.not(is_nil(Paint.Item, laid.items(Ev, l))), Paint.Offset{x, y, laid.items(Ev, l)}, Nil{})), shift(Ev, x, y, laid.spots(Ev, l), spots), pend, cat(ScrollOut, so, laid.scrolls(Ev, l))}
+    case Laid{w, h, items, spots, pend, so, ik, nd}:
+      Laid{w, h, cat(Paint.Item, items, opt(Paint.Item, Bool.not(is_nil(Paint.Item, laid.items(Ev, l))), Paint.Offset{x, y, laid.items(Ev, l)}, Nil{})), shift(Ev, x, y, laid.spots(Ev, l), spots), pend, cat(ScrollOut, so, laid.scrolls(Ev, l)), rk.union(ik, rk.shift(laid.ink(Ev, l), x, y)), cat(Nd<Ev>, nd, nshift(Ev, x, y, laid.nodes(Ev, l), Nil{}))}
 
 # A layer's root box covers what is behind it: after its own spots, a `cover` box as big as it.
 def laid.covered(-Ev: Data, +l: Laid<Ev>) -> Laid<Ev>:
   match l:
-    case Laid{+w, +h, i, ss, p, so}:
-      Laid{w, h, i, cat(Spot<Ev>, ss, [Box{0, 0, w, h, cover{}}]), p, so}
+    case Laid{+w, +h, i, ss, p, so, ik, nd}:
+      Laid{w, h, i, cat(Spot<Ev>, ss, [Box{0, 0, w, h, cover{}}]), p, so, ik, nd}
 
 def add.layer(-Ev: Data, +base: Laid<Ev>, xy: U32 & U32, +l: Laid<Ev>) -> Laid<Ev>:
   match xy:
@@ -3992,19 +4182,19 @@ def layer.one(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>,
   match r p:
     case None{} _:
       Step{base, acc, Nil{}, Nil{}}
-    case Some{+rc} Pend{z, +at, +kid, +col, +under}:
+    case Some{+rc} Pend{z, +at, +kid, +col, +under, pn}:
       +res = place(~St, ~Ev, ~part, depth(), kid, prep(Ev, kid, one(Ev, layer.spec(Ev, at, rc, e)), e, col, 255, under), st, e, col, 255, under, acc)
       +l = first(Ev, placed.laids(Ev, res))
       Step{add.layer(Ev, base, layer.xy(at, rc, laid.w(Ev, l), laid.h(Ev, l), e), l), placed.acc(Ev, res), laid.pend(Ev, l), focus.of(Ev, l)}
 
 def pend.z(-Ev: Data, +p: Pend<Ev>) -> U32:
   match p:
-    case Pend{z, at, kid, col, under}:
+    case Pend{z, at, kid, col, under, pn}:
       z
 
 def pend.at(-Ev: Data, +p: Pend<Ev>) -> View.Anchor:
   match p:
-    case Pend{z, at, kid, col, under}:
+    case Pend{z, at, kid, col, under, pn}:
       at
 
 # Layers in z order, stably (equal z keep tree order): a merge sort, and merging a new batch in.
@@ -4089,8 +4279,8 @@ def layers.go(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>,
 
 def laid.nopend(-Ev: Data, +l: Laid<Ev>) -> Laid<Ev>:
   match l:
-    case Laid{w, h, i, s, p, so}:
-      Laid{w, h, i, s, Nil{}, so}
+    case Laid{w, h, i, s, p, so, ik, nd}:
+      Laid{w, h, i, s, Nil{}, so, ik, nd}
 
 # ---------- The cache ----------
 
@@ -4222,6 +4412,53 @@ def out.again(-Ev: Data, +o: Out<Ev>) -> Bool:
 # The screen: `root` given the window's width (env.win_w; its height is its own: a screen that fills
 # the window says height fix{window height}), in the pen `p`, at the moment `e`, with the cache of the
 # call before. The backdrop at the root is env.colors.bg.
+# ---------- Layers with their place in the view tree ----------
+#
+# Each layer waiting to be placed gets a number in tree order (`Pend.n`): the root's layers 0..n-1, a
+# placed layer's own layers the next numbers. The hole a layer leaves where it is written (NHole) is
+# found again by that number, so a node in a layer has as ancestors the nodes the layer is written in.
+
+def pends.num(-Ev: Data, ps: List<&2, Pend<Ev>>, +k: U32) -> List<&2, Pend<Ev>>:
+  match ps:
+    case Nil{}:
+      Nil{}
+    case Con{Pend{z, at, kid, col, under, n}, rest}:
+      Pend{z, at, kid, col, under, k} <> pends.num(Ev, rest, (k + 1 : U32))
+
+def pend.n(-Ev: Data, +p: Pend<Ev>) -> U32:
+  match p:
+    case Pend{z, at, kid, col, under, n}:
+      n
+
+# A layer added over the base, as `add.layer`, with its nodes kept as an NLay (its number, and the
+# number its own first layer gets).
+def add.lay(-Ev: Data, xy: U32 & U32, +base: Laid<Ev>, +l: Laid<Ev>, +k: U32, +nb: U32) -> Laid<Ev>:
+  match xy base:
+    case (+x, +y) Laid{w, h, items, spots, pend, so, ik, nd}:
+      +lc = laid.covered(Ev, l)
+      Laid{w, h, cat(Paint.Item, items, opt(Paint.Item, Bool.not(is_nil(Paint.Item, laid.items(Ev, lc))), Paint.Offset{x, y, laid.items(Ev, lc)}, Nil{})), shift(Ev, x, y, laid.spots(Ev, lc), spots), pend, cat(ScrollOut, so, laid.scrolls(Ev, lc)), rk.union(ik, rk.shift(laid.ink(Ev, lc), x, y)), cat(Nd<Ev>, nd, [NLay{k, nb, nshift(Ev, x, y, laid.nodes(Ev, lc), Nil{})}])}
+
+def layer.one.n(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +r: Maybe<&2, Rect>, +p: Pend<Ev>, +st: St, +e: Env, +base: Laid<Ev>, +acc: Acc<Ev>, +nb: U32) -> Step<Ev>:
+  match r p:
+    case None{} _:
+      Step{base, acc, Nil{}, Nil{}}
+    case Some{+rc} Pend{z, +at, +kid, +col, +under, +pn}:
+      +res = place(~St, ~Ev, ~part, depth(), kid, prep(Ev, kid, one(Ev, layer.spec(Ev, at, rc, e)), e, col, 255, under), st, e, col, 255, under, acc)
+      +l = first(Ev, placed.laids(Ev, res))
+      Step{add.lay(Ev, layer.xy(at, rc, laid.w(Ev, l), laid.h(Ev, l), e), base, l, pn, nb), placed.acc(Ev, res), pends.num(Ev, laid.pend(Ev, l), nb), focus.of(Ev, l)}
+
+# `layers.go` with the numbering: `next` is the number the next layer found gets.
+def layers.n(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, n: Nat, +q: List<&2, Pend<Ev>>, +next: U32, +st: St, +e: Env, +base: Laid<Ev>, +acc: Acc<Ev>, +fo: List<&2, U32>) -> Out<Ev>:
+  match n q:
+    case 0n _:
+      out.of(Ev, base, acc, fo)
+    case _ Nil{}:
+      out.of(Ev, base, acc, fo)
+    case 1n+m Con{+p, rest}:
+      +s = layer.one.n(~St, ~Ev, ~part, anchor.rect(Ev, pend.at(Ev, p), e, base), p, st, e, base, acc, next)
+      +more = step.more(Ev, s)
+      layers.n(~St, ~Ev, ~part, m, pend.in(Ev, more, rest), (next + pend.len(Ev, more) : U32), st, e, step.laid(Ev, s), step.acc(Ev, s), cat(U32, step.fo(Ev, s), fo))
+
 def layout(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +st: St, +root: View.Node<Ev>, +p: View.Pen, +e: Env, +cache: Cache<Ev>) -> Out<Ev>:
   +c1 = cache.tick(Ev, cache)
   +ns = {[root] : List<&2, View.Node<Ev>>}
@@ -4231,7 +4468,8 @@ def layout(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +s
   +l = first(Ev, placed.laids(Ev, r))
   +a = placed.acc(Ev, r)
   +a2 = acc.with(Ev, a, sweep(Ev, U32.is_eq((cache.gen(Ev, c1) % sweep.every() : U32), 0), ms, acc.cache(Ev, a)))
-  layers.go(~St, ~Ev, ~part, layers.cap(), pend.in(Ev, laid.pend(Ev, l), Nil{}), st, e, laid.nopend(Ev, l), a2, focus.of(Ev, l))
+  +q = pends.num(Ev, laid.pend(Ev, l), 0)
+  layers.n(~St, ~Ev, ~part, layers.cap(), pend.in(Ev, q, Nil{}), pend.len(Ev, q), st, e, laid.nopend(Ev, l), a2, focus.of(Ev, l))
 
 # ---------- Dump ----------
 
@@ -4454,3 +4692,235 @@ def reach.at(+ff: Text.Fbox, +xs: List<&2, FontExt>, +p: View.Pen, +lk: View.Loo
 # often).
 def reach.pen(+ff: Text.Fbox, +p: View.Pen, +lk: View.Look) -> U32:
   reach.at(ff, reach.fonts(ff), p, lk)
+
+# ---------- By id and by ancestry: locate, above, chain, ink ----------
+#
+# These read the spot nodes (`Laid.nodes`), which nest as the view tree does, with each layer hung
+# under the node it is written in. All answer in the coordinates of the Laid given (the window's for
+# `layout`'s), scroll offsets applied.
+
+# What a spot node is for matching: 1 hit, 2 mark, 3 field, 4 scroll (0: a trace box, a cover).
+def what.kind(-Ev: Data, +w: What<Ev>) -> U32:
+  match w:
+    case hit{id, on}:
+      1
+    case mark{id}:
+      2
+    case field{id, on, t, x, y}:
+      3
+    case scroll{id, cw, ch, ox, oy}:
+      4
+    case _:
+      0
+
+def what.id(-Ev: Data, +w: What<Ev>) -> U32:
+  match w:
+    case hit{id, on}:
+      id
+    case mark{id}:
+      id
+    case field{id, on, t, x, y}:
+      id
+    case scroll{id, cw, ch, ox, oy}:
+      id
+    case _:
+      0
+
+# What is looked for: the node with an id, or the node of one spot (its kind, id and box).
+type Key is Data:
+  by_id{id: U32}
+  by_box{x: U32, y: U32, w: U32, h: U32, kind: U32, id: U32}
+
+def key.is(-Ev: Data, +k: Key, +w: What<Ev>, +ax: U32, +ay: U32, +bw: U32, +bh: U32) -> Bool:
+  match k:
+    case by_id{+id}:
+      U32.is_ne(id, 0) && U32.is_eq(what.id(Ev, w), id) && U32.is_ne(what.kind(Ev, w), 0)
+    case by_box{+x, +y, +ww, +hh, +kind, +id}:
+      U32.is_eq(x, ax) && U32.is_eq(y, ay) && U32.is_eq(ww, bw) && U32.is_eq(hh, bh) && U32.is_eq(what.kind(Ev, w), kind) && U32.is_eq(what.id(Ev, w), id)
+
+# A node found: its box and spot, its ancestors in its own region (innermost first), its ink cut by
+# the clips around it, and the layer it is in (4294967295: the main tree).
+type Fd<-Ev: Data> is Data:
+  Fd{tgt: Abs<Ev>, anc: List<&2, Abs<Ev>>, ink: Rk, lay: U32}
+
+def no_layer() -> U32:
+  4294967295
+
+def fd.or(-Ev: Data, +a: Maybe<&2, Fd<Ev>>, +b: Maybe<&2, Fd<Ev>>) -> Maybe<&2, Fd<Ev>>:
+  match a:
+    case Some{+f}:
+      Some{f}
+    case None{}:
+      b
+
+# The innermost node the key names (its kz are looked at before it).
+def seek(-Ev: Data, ns: List<&2, Nd<Ev>>, +k: Key, +dx: U32, +dy: U32, +clip: Rk, +anc: List<&2, Abs<Ev>>, +lay: U32) -> Maybe<&2, Fd<Ev>>:
+  match ns:
+    case Nil{}:
+      None{}
+    case Con{Nd{+x, +y, +w, +h, +what, +ik, kz}, rest}:
+      +me = {Abs{(dx + x : U32), (dy + y : U32), w, h, what} : Abs<Ev>}
+      +self = pick(Maybe<&2, Fd<Ev>>, key.is(Ev, k, what, (dx + x : U32), (dy + y : U32), w, h), Some{Fd{me, anc, rk.meet(rk.shift(ik, dx, dy), clip), lay}}, None{})
+      fd.or(Ev, seek(Ev, kz, k, dx, dy, clip, me <> anc, lay), fd.or(Ev, self, seek(Ev, rest, k, dx, dy, clip, anc, lay)))
+    case Con{NShift{+sx, +sy, kz}, rest}:
+      fd.or(Ev, seek(Ev, kz, k, (dx + sx : U32), (dy + sy : U32), clip, anc, lay), seek(Ev, rest, k, dx, dy, clip, anc, lay))
+    case Con{NCut{+x, +y, +w, +h, kz}, rest}:
+      fd.or(Ev, seek(Ev, kz, k, dx, dy, rk.cut(clip, (dx + x : U32), (dy + y : U32), w, h), anc, lay), seek(Ev, rest, k, dx, dy, clip, anc, lay))
+    case Con{NHole{}, rest}:
+      seek(Ev, rest, k, dx, dy, clip, anc, lay)
+    case Con{NLay{+n, b, kz}, rest}:
+      fd.or(Ev, seek(Ev, kz, k, dx, dy, rk.all(), Nil{}, n), seek(Ev, rest, k, dx, dy, clip, anc, lay))
+
+def seek.in(-Ev: Data, +l: Laid<Ev>, +k: Key) -> Maybe<&2, Fd<Ev>>:
+  seek(Ev, laid.nodes(Ev, l), k, 0, 0, rk.all(), Nil{}, no_layer())
+
+# ---------- Where a layer is written ----------
+
+# A walk's frame: the nodes still to see, the shift there and the ancestors there.
+type Fr<-Ev: Data> is Data:
+  Fr{ns: List<&2, Nd<Ev>>, dx: U32, dy: U32, anc: List<&2, Abs<Ev>>}
+
+# The ancestors of hole number `t` in one region (the main tree, or one layer, whose holes are numbered
+# from `ctr`), walking depth first in tree order with a stack of frames.
+def holes.go(-Ev: Data, fuel: Nat, +res: Maybe<&2, List<&2, Abs<Ev>>>, st: List<&2, Fr<Ev>>, +t: U32, +ctr: U32) -> Maybe<&2, List<&2, Abs<Ev>>>:
+  match fuel res st:
+    case 0n _ _:
+      res
+    case _ Some{+a} _:
+      Some{a}
+    case _ None{} Nil{}:
+      None{}
+    case 1n+f None{} Con{Fr{Nil{}, dx, dy, anc}, rest}:
+      holes.go(Ev, f, None{}, rest, t, ctr)
+    case 1n+f None{} Con{Fr{Con{Nd{+x, +y, +w, +h, +what, ik, kz}, more}, +dx, +dy, +anc}, rest}:
+      holes.go(Ev, f, None{}, Fr{kz, dx, dy, Abs{(dx + x : U32), (dy + y : U32), w, h, what} <> anc} <> Fr{more, dx, dy, anc} <> rest, t, ctr)
+    case 1n+f None{} Con{Fr{Con{NShift{+sx, +sy, kz}, more}, +dx, +dy, +anc}, rest}:
+      holes.go(Ev, f, None{}, Fr{kz, (dx + sx : U32), (dy + sy : U32), anc} <> Fr{more, dx, dy, anc} <> rest, t, ctr)
+    case 1n+f None{} Con{Fr{Con{NCut{x, y, w, h, kz}, more}, +dx, +dy, +anc}, rest}:
+      holes.go(Ev, f, None{}, Fr{kz, dx, dy, anc} <> Fr{more, dx, dy, anc} <> rest, t, ctr)
+    case 1n+f None{} Con{Fr{Con{NHole{}, more}, +dx, +dy, +anc}, rest}:
+      holes.go(Ev, f, pick(Maybe<&2, List<&2, Abs<Ev>>>, U32.is_eq(ctr, t), Some{anc}, None{}), Fr{more, dx, dy, anc} <> rest, t, (ctr + 1 : U32))
+    case 1n+f None{} Con{Fr{Con{NLay{k, b, kz}, more}, +dx, +dy, +anc}, rest}:
+      holes.go(Ev, f, None{}, Fr{more, dx, dy, anc} <> rest, t, ctr)
+
+# A hole found: its ancestors and the layer they are in.
+type Hf<-Ev: Data> is Data:
+  Hf{anc: List<&2, Abs<Ev>>, lay: U32}
+
+def hf.of(-Ev: Data, +m: Maybe<&2, List<&2, Abs<Ev>>>, +lay: U32) -> Maybe<&2, Hf<Ev>>:
+  match m:
+    case Some{+a}:
+      Some{Hf{a, lay}}
+    case None{}:
+      None{}
+
+def hf.or(-Ev: Data, +a: Maybe<&2, Hf<Ev>>, +b: Maybe<&2, Hf<Ev>>) -> Maybe<&2, Hf<Ev>>:
+  match a:
+    case Some{+h}:
+      Some{h}
+    case None{}:
+      b
+
+def walk.fuel() -> Nat:
+  1000000n
+
+# Hole t in the layers (NLay at the root): each layer's holes are numbered from its `base`.
+def holes.lays(-Ev: Data, ns: List<&2, Nd<Ev>>, +t: U32) -> Maybe<&2, Hf<Ev>>:
+  match ns:
+    case Nil{}:
+      None{}
+    case Con{NLay{+k, +b, kz}, rest}:
+      hf.or(Ev, pick(Maybe<&2, Hf<Ev>>, (b <= t : U32), hf.of(Ev, holes.go(Ev, walk.fuel(), None{}, [Fr{kz, 0, 0, Nil{}}], t, b), k), None{}), holes.lays(Ev, rest, t))
+    case Con{n, rest}:
+      holes.lays(Ev, rest, t)
+
+# Where layer t is written: the ancestors of its hole (main tree first, then the layers).
+def hole.find(-Ev: Data, +ns: List<&2, Nd<Ev>>, +t: U32) -> Maybe<&2, Hf<Ev>>:
+  hf.or(Ev, hf.of(Ev, holes.go(Ev, walk.fuel(), None{}, [Fr{ns, 0, 0, Nil{}}], t, 0), no_layer()), holes.lays(Ev, ns, t))
+
+def abs.id(-Ev: Data, +a: Abs<Ev>) -> U32:
+  match a:
+    case Abs{x, y, w, h, what}:
+      what.id(Ev, what)
+
+# Ancestors with each node once: a mark and the box it names share an id, and are one node (the first
+# met, innermost, is kept: the box's own spot, with its handlers); the target's own id is left out.
+def strip(-Ev: Data, as: List<&2, Abs<Ev>>, +id: U32) -> List<&2, Abs<Ev>>:
+  match as:
+    case Nil{}:
+      Nil{}
+    case Con{+a, rest}:
+      +ai = abs.id(Ev, a)
+      opt(Abs<Ev>, U32.is_eq(ai, 0) || U32.is_ne(ai, id), a, strip(Ev, rest, pick(U32, U32.is_eq(ai, 0), id, ai)))
+
+# The ancestors past a layer: those of its hole, then past that one's layer, up to 64 layers deep.
+def up.go(-Ev: Data, fuel: Nat, +ns: List<&2, Nd<Ev>>, +m: Maybe<&2, Hf<Ev>>) -> List<&2, Abs<Ev>>:
+  match fuel m:
+    case 0n _:
+      Nil{}
+    case _ None{}:
+      Nil{}
+    case 1n+f Some{Hf{+a, +lay}}:
+      cat(Abs<Ev>, strip(Ev, a, 0), up.go(Ev, f, ns, hole.find(Ev, ns, lay)))
+
+def fd.above(-Ev: Data, +ns: List<&2, Nd<Ev>>, +m: Maybe<&2, Fd<Ev>>) -> List<&2, Abs<Ev>>:
+  match m:
+    case None{}:
+      Nil{}
+    case Some{Fd{+t, +anc, ik, +lay}}:
+      cat(Abs<Ev>, strip(Ev, anc, abs.id(Ev, t)), up.go(Ev, 64n, ns, hole.find(Ev, ns, lay)))
+
+# The node with this id (a mark's id, a field's, a scroll's, a box's own with handlers), its box and
+# spot, whether or not it shows: outside every clip, scrolled out of its scroll's view. A virtual row
+# out of view is not placed, so it is not found. `find` is the one that answers only when it shows.
+def fd.tgt(-Ev: Data, +m: Maybe<&2, Fd<Ev>>) -> Maybe<&2, Abs<Ev>>:
+  match m:
+    case Some{Fd{+t, a, i, y}}:
+      Some{t}
+    case None{}:
+      None{}
+
+def locate(-Ev: Data, +l: Laid<Ev>, +id: U32) -> Maybe<&2, Abs<Ev>>:
+  fd.tgt(Ev, seek.in(Ev, l, by_id{id}))
+
+# The ancestors of the node with this id, innermost first, by the view tree: every enclosing node that
+# has a spot (a hit with handlers, a mark, a field, a scroll), whether or not it shows; a layer's
+# ancestors continue with those of the node the layer is written in.
+def above(-Ev: Data, +l: Laid<Ev>, +id: U32) -> List<&2, Abs<Ev>>:
+  fd.above(Ev, laid.nodes(Ev, l), seek.in(Ev, l, by_id{id}))
+
+def abs.what(-Ev: Data, +a: Abs<Ev>) -> What<Ev>:
+  match a:
+    case Abs{x, y, w, h, what}:
+      what
+
+def first.node(-Ev: Data, as: List<&2, Abs<Ev>>) -> Maybe<&2, Abs<Ev>>:
+  match as:
+    case Nil{}:
+      None{}
+    case Con{+a, rest}:
+      pick(Maybe<&2, Abs<Ev>>, U32.is_ne(what.kind(Ev, abs.what(Ev, a)), 0), Some{a}, first.node(Ev, rest))
+
+def chain.of(-Ev: Data, +l: Laid<Ev>, +m: Maybe<&2, Abs<Ev>>) -> List<&2, Abs<Ev>>:
+  match m:
+    case None{}:
+      Nil{}
+    case Some{Abs{+x, +y, +w, +h, +what}}:
+      Abs{x, y, w, h, what} <> fd.above(Ev, laid.nodes(Ev, l), seek.in(Ev, l, by_box{x, y, w, h, what.kind(Ev, what), what.id(Ev, what)}))
+
+# The front-most spot under (x, y) that a click can hit (at_point's first that is a hit, a mark, a
+# field or a scroll), followed by its ancestors as `above` gives them: the path a click bubbles along.
+def chain(-Ev: Data, +l: Laid<Ev>, +x: U32, +y: U32) -> List<&2, Abs<Ev>>:
+  chain.of(Ev, l, first.node(Ev, at_point(Ev, l, x, y)))
+
+# Everything painted for the node with this id (its ring, fill, border, text ink, children, what
+# overflows its box), cut by the clips around it; None when none of it can show.
+def fd.ink(-Ev: Data, +m: Maybe<&2, Fd<Ev>>) -> Maybe<&2, Rect>:
+  match m:
+    case Some{Fd{t, a, Rk{+x0, +y0, +x1, +y1}, y}}:
+      Some{Rect{x0, y0, (x1 - x0 : U32), (y1 - y0 : U32)}}
+    case _:
+      None{}
+
+def ink(-Ev: Data, +l: Laid<Ev>, +id: U32) -> Maybe<&2, Rect>:
+  fd.ink(Ev, seek.in(Ev, l, by_id{id}))
