@@ -201,3 +201,60 @@ def doublings(fuel: Nat, +n: U32, +side: U32) -> Nat:
 # the smallest power of two that holds the frame, 16 pixels at least.
 def image(+w: U32, +h: U32, +bg: U32, +segs: List<&2, Seg>) -> Image:
   tiles(doublings(16n, U32.max(w, h), 16), 4n, is_flat(segs, 0, 0, w, h), 0, 0, w, h, bg, segs)
+
+# ---------- The display list ----------
+#
+# What a native frame is made of once the layout has placed every box: a list of items, painted in
+# order, each over the ones before it. The painter for these items comes in the next package; today
+# `image` above still paints strokes only, and nothing here changes what it does.
+#
+# Coordinates are pixels, x to the right and y down from the top left of whatever holds the item (the
+# window, or the `Clip` or `Offset` around it). They are U32 read as signed 32-bit numbers (two's
+# complement): an `Offset` that scrolls a block up gives it a y below 0, and a box partly above the
+# window starts there. Why U32 and not F32 or a signed type: Bend has no I32, and the checker cannot
+# compute F32, so laws about a layout or a display list could not be stated. Adding and subtracting
+# wrap around, which is exactly signed arithmetic; only order needs care: compare with `lt_signed`, not
+# `<`. Widths, heights, radii and stroke widths are never below 0, so they are plain U32.
+#
+# Colors are 0xRRGGBB; `alpha` is how opaque, 0 (not drawn) to 255 (opaque).
+#
+# - Fill: a rectangle w by h at (x, y) with corners rounded to r.
+# - Ring: a border of `width` drawn inside the same rectangle, following its corners (a box's border;
+#   for a focus ring outside a box, the layout gives the larger rectangle).
+# - Ink: strokes, as `image` draws them today (text from FACE.bend, a rule, an icon's lines). Their
+#   coordinates are F32 already and are moved by the `Offset`s and cut by the `Clip`s around them.
+# - Clip: the items inside are painted only within the rectangle (its corners rounded to r).
+# - Offset: the items inside are painted moved by (dx, dy). A block laid out once is drawn again at
+#   another place this way, which is how a scrolled or cached part is reused without walking it again.
+#   (The brief named it Move; Base's Event already has a constructor Move, and constructor names
+#   cannot repeat Base's.)
+
+type Item is Data:
+  Fill{x: U32, y: U32, w: U32, h: U32, r: U32, col: U32, alpha: U32}
+  Ring{x: U32, y: U32, w: U32, h: U32, r: U32, width: U32, col: U32, alpha: U32}
+  Ink{segs: List<&2, Seg>}
+  Clip{x: U32, y: U32, w: U32, h: U32, r: U32, items: List<&2, Item>}
+  Offset{dx: U32, dy: U32, items: List<&2, Item>}
+
+# A coordinate n pixels before 0 (n is how far before it).
+def neg(+n: U32) -> U32:
+  (0 - n : U32)
+
+# Whether a coordinate is below 0.
+def is_neg(+n: U32) -> Bool:
+  (n >= 2147483648 : U32)
+
+# a < b, both read as signed coordinates.
+def lt_signed(+a: U32, +b: U32) -> Bool:
+  (U32.xor(a, 2147483648) < U32.xor(b, 2147483648) : U32)
+
+def to_f32_signed.if(below: Bool, +n: U32) -> F32:
+  match below:
+    case True{}:
+      (0.0 - U32.to_f32(neg(n)) : F32)
+    case False{}:
+      U32.to_f32(n)
+
+# A signed coordinate as F32 pixels, for the strokes.
+def to_f32_signed(+n: U32) -> F32:
+  to_f32_signed.if(is_neg(n), n)
