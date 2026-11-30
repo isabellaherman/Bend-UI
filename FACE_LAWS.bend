@@ -260,3 +260,34 @@ law warm_at_quarter:
 # LAW: a size past the cache's limits (300 px) is neither made nor kept by warm.
 law warm_past_limits:
   {Glyph.size(Face.warm(D(), Face.cache0(), R(), 300, 0, "A")) == 0 : U32}
+
+# ---------- The fallback face ----------
+
+# The checker cannot read the real fonts, so these laws use a pair of law fonts where the run's face
+# lacks what the mono face has: the face is the font with no U+FFFD (A..F, the space, a 500-unit box),
+# the mono font the law font (all printable ASCII, 600 units). In the real fonts the same rule draws
+# ▾ (U+25BE) and ⋯ (U+22EF), which Inter lacks, from JetBrains Mono.
+def two() -> Face.Fonts:
+  Maybe.default(&2, Face.Fonts, Face.fonts(no_fffd(), no_fffd(), no_fffd(), no_fffd(), Face.law_font()), Face.law_fonts())
+
+def one() -> Face.Fonts:
+  Maybe.default(&2, Face.Fonts, Face.fonts(no_fffd(), no_fffd(), no_fffd(), no_fffd(), no_fffd()), Face.law_fonts())
+
+# LAW: a character the face lacks and the mono face has is measured with the mono glyph's advance at
+# the run's size (G: 600 units of 1000 at 13 px, 499/64 px, as in the mono font), not the face's box
+# (416/64).
+law a_missing_character_measures_as_the_mono_glyph:
+  {(Face.advance(two(), R(), 13, 71), Face.advance(F(), R(), 13, 71), Face.advance(one(), R(), 13, 71)) == (499, 499, 416) : U32 & (U32 & U32)}
+
+# LAW: it is drawn with the mono glyph (gid 2 with the mono bit, 65536 + 2), where the face's own A
+# moved the pen; a mark after it follows its base's font (U+0301 from the mono font, glyph 6).
+law a_missing_character_draws_the_mono_glyph:
+  {(Face.pens(two(), R(), 13, 0, "AG"), Face.pens(two(), R(), 13, 0, str([71, 769]))) == ([Face.Pen{0, 0, 2}, Face.Pen{7, 3, 65538}], [Face.Pen{0, 0, 65538}, Face.Pen{3, 1, 65542}]) : List<&2, Face.Pen> & List<&2, Face.Pen>}
+
+# LAW: a character neither font has is the face's box, as before (500 units: 416/64 px, glyph 0).
+law a_character_in_neither_font_is_the_box:
+  {(Face.advance(two(), R(), 13, 9662), Face.pens(two(), R(), 13, 0, str([9662]))) == (416, [Face.Pen{0, 0, 0}]) : U32 & List<&2, Face.Pen>}
+
+# LAW: text the face covers measures the same with or without a fallback.
+law covered_text_is_unchanged_by_the_fallback:
+  {Face.width64(two(), R(), 13, "ABC") == Face.width64(one(), R(), 13, "ABC") : U32}

@@ -32,9 +32,16 @@
 # - TAB takes the room of a space and draws nothing (the text layer widens it as it likes).
 # - NO-BREAK SPACE U+00A0, the spaces U+2000..U+200A, U+202F, U+205F and IDEOGRAPHIC SPACE U+3000: the
 #   font's own glyph when it has one, else the room of a space, drawing nothing.
-# - Any other code point the face has no glyph for (an emoji, CJK, a rare symbol) draws the face's
-#   replacement: its U+FFFD (JetBrains Mono has one) or else its box (glyph 0, Inter), with that
-#   glyph's advance. Nothing counts how often this happens.
+# - Any other code point the face has no glyph for falls back to JetBrains Mono (the mono font) when
+#   that one has it (arrows, ▾, ⋯, ✓, box drawing...): measured with the mono glyph's advance at the
+#   run's size and drawn with its glyph on the run's baseline (`advance`, `width64`, `pens`, `run` and
+#   `warm_at` all make the same choice, so what is measured is what is drawn). A pen from the mono font
+#   has bit 16 set in its gid (`mono_bit`). A mark or precomposed letter joined to such a character is
+#   taken from the mono font too (a cluster follows its base's font).
+# - A code point neither font has (an emoji, CJK, a rare symbol) draws the run face's replacement: its
+#   U+FFFD (JetBrains Mono has one) or else its box (glyph 0, Inter), with that glyph's advance; an
+#   emoji sequence (joined by ZWJs, skin tones, flags, keycaps) is still one replacement. Nothing
+#   counts how often this happens. `joins` reads "draws the replacement" over both fonts.
 # `has` says whether the face maps a code point to a glyph of its own, for a text layer that wants to
 # choose otherwise.
 #
@@ -314,16 +321,7 @@ def joins.slow(maybe: Bool, +f: TTF.Font, +prev: U32, +c: U32) -> Bool:
 def joins.in(+f: TTF.Font, +prev: U32, +c: U32) -> Bool:
   joins.slow(((c >= 768 : U32) || U32.is_eq(prev, 8205)), f, prev, c)
 
-# Whether c, after prev (0 at the start of a text), takes no room because it belongs to prev:
-# - a combining mark (U+0300..U+036F) after any character: drawn over it (see `pens`);
-# - U+20E3 (the keycap) after any character, a skin tone modifier after a character that drew the
-#   replacement, a character after a ZWJ that would draw the replacement itself, a regional indicator
-#   after a regional indicator: drawn as nothing, so an emoji sequence shows one replacement.
-# A text layer that sums `advance` one character at a time counts 0 for c when this says True;
-# `width64` and `pens` do so already. (Two flags in a row show one replacement: after a regional
-# indicator every regional indicator joins.)
-def joins(+fs: Fonts, +face: Face, +prev: U32, +c: U32) -> Bool:
-  joins.in(font(fs, face), prev, c)
+
 
 # The precomposed letters: (base * 64 + mark - 0x300) << 16 | the letter, for a Latin base (U+0041 to
 # U+024F) and the marks U+0300..0304, 0306..0308, 030A..030C, 0327 and 0328, when Unicode composes them
@@ -353,10 +351,61 @@ def round_div(+n: U32, +d: U32) -> U32:
 def adv64(+units: U32, +px: U32, +upem: U32) -> U32:
   round_div((units * px * 64 : U32), upem)
 
+# ---------- The fallback face ----------
+#
+# A character the run's font lacks is drawn from the mono font (JetBrains Mono) when that one has it
+# (`falls`): measured with the mono font's advance at the run's size and drawn with its glyph on the
+# run's baseline. A character neither font has draws the run font's replacement as before. So the
+# replacement ("what neither font draws") is decided over both fonts: `draws_replacement.fb`.
+
+# Whether c is drawn from the mono font m in a run of font f.
+def falls(+f: TTF.Font, +m: TTF.Font, +c: U32) -> Bool:
+  draws_replacement(f, c) && TTF.has(m, c)
+
+def draws_replacement.fb(+f: TTF.Font, +m: TTF.Font, +c: U32) -> Bool:
+  draws_replacement(f, c) && Bool.not(TTF.has(m, c))
+
+def joins.slow.fb(maybe: Bool, +f: TTF.Font, +m: TTF.Font, +prev: U32, +c: U32) -> Bool:
+  match maybe:
+    case False{}:
+      False{}
+    case True{}:
+      (is_mark(c) && U32.is_ne(prev, 0)) || U32.is_eq(c, 8419) || (is_skin(c) && draws_replacement.fb(f, m, prev))
+        || (U32.is_eq(prev, 8205) && draws_replacement.fb(f, m, c)) || (is_flag(c) && is_flag(prev))
+
+def joins.fb(+f: TTF.Font, +m: TTF.Font, +prev: U32, +c: U32) -> Bool:
+  joins.slow.fb(((c >= 768 : U32) || U32.is_eq(prev, 8205)), f, m, prev, c)
+
+# Code point c resolved in a run of font f with the fallback m: m's when `fb`.
+def res.fb(fb: Bool, +f: TTF.Font, +m: TTF.Font, +c: U32) -> U32:
+  match fb:
+    case True{}:
+      found(TTF.lookup(m, c))
+    case False{}:
+      resolve(f, c)
+
+# c's advance in 1/64 px at size px in a run of font f with the fallback m.
+def adv.fb(+f: TTF.Font, +m: TTF.Font, +px: U32, +c: U32) -> U32:
+  +fb = falls(f, m, c)
+  adv64(res_units(res.fb(fb, f, m, c)), px, pick(fb, TTF.units_per_em(m), TTF.units_per_em(f)))
+
+def mono.of(+fs: Fonts) -> TTF.Font:
+  font.at(4, fs)
+
+# Whether c, after prev (0 at the start of a text), takes no room because it belongs to prev:
+# - a combining mark (U+0300..U+036F) after any character: drawn over it (see `pens`);
+# - U+20E3 (the keycap) after any character, a skin tone modifier after a character that drew the
+#   replacement, a character after a ZWJ that would draw the replacement itself, a regional indicator
+#   after a regional indicator: drawn as nothing, so an emoji sequence shows one replacement.
+# A text layer that sums `advance` one character at a time counts 0 for c when this says True;
+# `width64` and `pens` do so already. (Two flags in a row show one replacement: after a regional
+# indicator every regional indicator joins.)
+def joins(+fs: Fonts, +face: Face, +prev: U32, +c: U32) -> Bool:
+  joins.fb(font(fs, face), mono.of(fs), prev, c)
+
 # How far code point c moves the pen in face `face` at size px, in 1/64 of a pixel.
 def advance(+fs: Fonts, +face: Face, +px: U32, +c: U32) -> U32:
-  +f = font(fs, face)
-  adv64(res_units(resolve(f, c)), px, TTF.units_per_em(f))
+  adv.fb(font(fs, face), mono.of(fs), px, c)
 
 # How far the baseline is below the top of the font's line box, in whole pixels (hhea's ascender).
 def ascent(+fs: Fonts, +face: Face, +px: U32) -> U32:
@@ -492,18 +541,90 @@ def walk.pens(w: Walk) -> List<&2, Pen>:
   Walk{_, _, _, _, _, _, acc} = w
   TTF.rev(Pen, acc, Nil{})
 
+# ---------- Walking with the fallback ----------
+
+# A walk as `Walk`, and whether the base marks go over was drawn from the fallback (mono) font: a mark
+# (and a precomposed letter) follows its base's font. A pen's glyph from the mono font has bit 16 set
+# in its gid (`mono_bit`).
+type Walk2 is Data:
+  Walk2{x64: U32, prev: U32, base: U32, bx64: U32, badv: U32, head: Bool, bm: Bool, acc: List<&2, Pen>}
+
+def mono_bit() -> U32:
+  65536
+
+def walk2.normal(+f: TTF.Font, +m: TTF.Font, +px: U32, +c: U32, w: Walk2) -> Walk2:
+  Walk2{+x64, _, _, _, _, _, _, acc} = w
+  +fb = falls(f, m, c)
+  +v = res.fb(fb, f, m, c)
+  +a = adv64(res_units(v), px, pick(fb, TTF.units_per_em(m), TTF.units_per_em(f)))
+  Walk2{(x64 + a : U32), c, pick(res_ink(v), c, 0), x64, a, res_ink(v), fb, pen.add(res_ink(v), x64, (res_glyph(v) + pick(fb, mono_bit(), 0) : U32), acc)}
+
+def walk2.mark.at(compose: Bool, +bf: TTF.Font, +bit: U32, +px: U32, +c: U32, +k: U32, w: Walk2) -> Walk2:
+  match compose:
+    case True{}:
+      Walk2{x64, _, _, bx64, badv, _, bm, acc} = w
+      Walk2{x64, c, k, bx64, badv, True{}, bm, head_set(acc, (TTF.glyph_id(bf, k) + bit : U32))}
+    case False{}:
+      Walk2{x64, _, base, +bx64, +badv, _, bm, acc} = w
+      +g = TTF.glyph_id(bf, c)
+      Walk2{x64, c, base, bx64, badv, False{}, bm, pen.add(U32.is_ne(g, 0), mark_x64(bf, g, px, TTF.units_per_em(bf), bx64, badv), (g + bit : U32), acc)}
+
+# A combining mark after its base, in its base's font (the run's, or the fallback's).
+def walk2.mark.in(bm: Bool, +f: TTF.Font, +m: TTF.Font, +px: U32, +c: U32, +k: U32, +head: Bool, w: Walk2) -> Walk2:
+  match bm:
+    case True{}:
+      walk2.mark.at((head && U32.is_ne(k, 0) && TTF.has(m, k)), m, mono_bit(), px, c, k, w)
+    case False{}:
+      walk2.mark.at((head && U32.is_ne(k, 0) && TTF.has(f, k)), f, 0, px, c, k, w)
+
+def walk2.mark(+f: TTF.Font, +m: TTF.Font, +px: U32, +c: U32, w: Walk2) -> Walk2:
+  Walk2{x64, prev, +base, bx64, badv, +head, +bm, acc} = w
+  walk2.mark.in(bm, f, m, px, c, compose(base, c), head, Walk2{x64, prev, base, bx64, badv, head, bm, acc})
+
+def walk2.kind(joined: Bool, mark: Bool, +f: TTF.Font, +m: TTF.Font, +px: U32, +c: U32, w: Walk2) -> Walk2:
+  match joined mark:
+    case True{} True{}:
+      walk2.mark(f, m, px, c, w)
+    case True{} False{}:
+      Walk2{x64, _, base, bx64, badv, head, bm, acc} = w
+      Walk2{x64, c, base, bx64, badv, head, bm, acc}
+    case False{} _:
+      walk2.normal(f, m, px, c, w)
+
+def walk2.prev(+w: Walk2) -> U32:
+  Walk2{_, p, _, _, _, _, _, _} = w
+  p
+
+def walk2(s: String, +f: TTF.Font, +m: TTF.Font, +px: U32, w: Walk2) -> Walk2:
+  match s:
+    case SNil{}:
+      w
+    case SCon{Chr{+c}, rest}:
+      +ww = w
+      walk2(rest, f, m, px, walk2.kind(joins.fb(f, m, walk2.prev(ww), c), is_mark(c), f, m, px, c, ww))
+
+def walk2.pens(w: Walk2) -> List<&2, Pen>:
+  Walk2{_, _, _, _, _, _, _, acc} = w
+  TTF.rev(Pen, acc, Nil{})
+
 # The glyphs a run draws, each where the sum of the advances before it puts the pen (from x64), in
 # order; characters that draw nothing are left out (they still move the pen). Characters that join
 # the one before them (`joins`) take no room: an emoji sequence shows one replacement, and a combining
 # mark is drawn as the precomposed letter (e + U+0301 as é) or centered over its base.
 def pens(+fs: Fonts, +face: Face, +px: U32, +x64: U32, s: String) -> List<&2, Pen>:
-  walk.pens(walk.of(fs, face, px, x64, s))
+  walk2.pens(walk2(s, font(fs, face), mono.of(fs), px, Walk2{x64, 0, 0, x64, 0, False{}, False{}, Nil{}}))
 
 # How wide a text is at a size, in 1/64 of a pixel: the sum of its advances, a character that joins
 # the one before it (`joins`) counting 0. What `pens` and `run` place, to the 1/64 px.
+def width64.fb(s: String, +f: TTF.Font, +m: TTF.Font, +px: U32, +prev: U32, +acc: U32) -> U32:
+  match s:
+    case SNil{}:
+      acc
+    case SCon{Chr{+c}, rest}:
+      width64.fb(rest, f, m, px, c, (acc + pick(joins.fb(f, m, prev, c), 0, adv.fb(f, m, px, c)) : U32))
+
 def width64(+fs: Fonts, +face: Face, +px: U32, s: String) -> U32:
-  +f = font(fs, face)
-  width64.join(s, f, px, TTF.units_per_em(f), 0, 0)
+  width64.fb(s, font(fs, face), mono.of(fs), px, 0, 0)
 
 # ---------- Paint ----------
 
@@ -540,6 +661,22 @@ def run.go(ps: List<&2, Pen>, +f: TTF.Font, +fi: U32, +px: U32, +md: U32, +by: U
       (c, acc) = r
       run.go(rest, f, fi, px, md, by, place(x, by, Glyph.get(c, f, g, px, sub, fi, md), acc))
 
+# A pen's mask from its font: the mono font (index 4) when its gid has the mono bit, else the run's.
+def mask.of(fb: Bool, +c: Glyph.Cache, +f: TTF.Font, +m: TTF.Font, +g: U32, +px: U32, +sub: U32, +fi: U32, +md: U32) -> Glyph.Cache & Mask.Mask:
+  match fb:
+    case True{}:
+      Glyph.get(c, m, (g - mono_bit() : U32), px, sub, 4, md)
+    case False{}:
+      Glyph.get(c, f, g, px, sub, fi, md)
+
+def run.go.fb(ps: List<&2, Pen>, +f: TTF.Font, +m: TTF.Font, +fi: U32, +px: U32, +md: U32, +by: U32, r: Glyph.Cache & List<&2, Paint.Placed>) -> Glyph.Cache & List<&2, Paint.Placed>:
+  match ps:
+    case Nil{}:
+      r
+    case Con{Pen{+x, +sub, +g}, rest}:
+      (c, acc) = r
+      run.go.fb(rest, f, m, fi, px, md, by, place(x, by, mask.of((g >= mono_bit() : U32), c, f, m, g, px, sub, fi, md), acc))
+
 def run.fin(+col: U32, +alpha: U32, r: Glyph.Cache & List<&2, Paint.Placed>, items: List<&2, Paint.Item>) -> Glyph.Cache & List<&2, Paint.Item>:
   (c, marks) = r
   (c, Paint.Glyphs{col, alpha, TTF.rev(Paint.Placed, marks, Nil{})} <> items)
@@ -550,7 +687,7 @@ def run.fin(+col: U32, +alpha: U32, r: Glyph.Cache & List<&2, Paint.Placed>, ite
 # sum of the advances before it says, so what is painted is exactly what the layout measured.
 def run(+fs: Fonts, cache: Glyph.Cache, +face: Face, +px: U32, +col: U32, +alpha: U32, +x64: U32, +baseline_y: U32, text: String, items: List<&2, Paint.Item>) -> Glyph.Cache & List<&2, Paint.Item>:
   +f = font(fs, face)
-  run.fin(col, alpha, run.go(pens(fs, face, px, x64, text), f, index(face), px, ground_mode(fs), baseline_y, (cache, Nil{})), items)
+  run.fin(col, alpha, run.go.fb(pens(fs, face, px, x64, text), f, mono.of(fs), index(face), px, ground_mode(fs), baseline_y, (cache, Nil{})), items)
 
 def jobs(ps: List<&2, Pen>, +f: TTF.Font, +fi: U32, +px: U32, +md: U32, acc: List<&2, Glyph.Job>) -> List<&2, Glyph.Job>:
   match ps:
@@ -559,13 +696,28 @@ def jobs(ps: List<&2, Pen>, +f: TTF.Font, +fi: U32, +px: U32, +md: U32, acc: Lis
     case Con{Pen{_, +sub, +g}, rest}:
       jobs(rest, f, fi, px, md, Glyph.Job{Glyph.key(g, sub, px, fi, md), f, g, px, sub, md} <> acc)
 
+def job.of(fb: Bool, +f: TTF.Font, +m: TTF.Font, +g: U32, +px: U32, +sub: U32, +fi: U32, +md: U32) -> Glyph.Job:
+  match fb:
+    case True{}:
+      +gm = (g - mono_bit() : U32)
+      Glyph.Job{Glyph.key(gm, sub, px, 4, md), m, gm, px, sub, md}
+    case False{}:
+      Glyph.Job{Glyph.key(g, sub, px, fi, md), f, g, px, sub, md}
+
+def jobs.fb(ps: List<&2, Pen>, +f: TTF.Font, +m: TTF.Font, +fi: U32, +px: U32, +md: U32, acc: List<&2, Glyph.Job>) -> List<&2, Glyph.Job>:
+  match ps:
+    case Nil{}:
+      acc
+    case Con{Pen{_, +sub, +g}, rest}:
+      jobs.fb(rest, f, m, fi, px, md, job.of((g >= mono_bit() : U32), f, m, g, px, sub, fi, md) <> acc)
+
 # The cache with every mask a run of `text` would need made at once on all cores (a start-up screen's
 # text, so the first frame does not make them one by one), for a run whose pen starts at x64 (the
 # quarter pixels depend on it). Masks past the cache's limits (`Glyph.keeps`) are neither made nor
 # kept: such a run makes them as it draws. The lift is the fonts' ground's, as `run`'s.
 def warm_at(+fs: Fonts, cache: Glyph.Cache, +face: Face, +px: U32, +col: U32, +x64: U32, text: String) -> Glyph.Cache:
   +f = font(fs, face)
-  Glyph.fill(cache, jobs(pens(fs, face, px, x64, text), f, index(face), px, ground_mode(fs), Nil{}))
+  Glyph.fill(cache, jobs.fb(pens(fs, face, px, x64, text), f, mono.of(fs), index(face), px, ground_mode(fs), Nil{}))
 
 # `warm_at` for a run whose pen starts at x = 0 (a whole pixel): it warms exactly the masks of such a
 # run; a run starting elsewhere may need other quarter pixels (use `warm_at`). `col` is not used (the

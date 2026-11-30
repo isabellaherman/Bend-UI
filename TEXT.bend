@@ -97,7 +97,10 @@
 # Limits now:
 # - The line height is the paragraph's: a span with a larger size sits on the same baseline grid.
 # - No bidi, no hyphens, no kerning, no carriage return handling (it is a character).
-# - No fallback face: a character the face lacks draws FACE's replacement, measured as drawn.
+# - One fallback face: a character the run's face lacks is measured and drawn from JetBrains Mono when
+#   it has it (FACE.bend decides it per character in `advance`, `pens` and `run`, so TEXT's measure and
+#   the paint agree by construction); a joined cluster follows its base's font; a character neither
+#   has draws FACE's replacement box (an emoji sequence: one box). No other fallback (no emoji font).
 # - A cluster longer than 256 joined characters is more than one caret step.
 
 import Base

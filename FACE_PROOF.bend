@@ -34,3 +34,7 @@ def L.mark_centered(): {==}
 def L.compose_table(): {==}
 def L.warm_at_quarter(): {==}
 def L.warm_past_limits(): {==}
+def L.a_missing_character_measures_as_the_mono_glyph(): {==}
+def L.a_missing_character_draws_the_mono_glyph(): {==}
+def L.a_character_in_neither_font_is_the_box(): {==}
+def L.covered_text_is_unchanged_by_the_fallback(): {==}
