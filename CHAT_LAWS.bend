@@ -313,13 +313,15 @@ law composer_grows_to_its_lines:
 law ask_padding_and_gaps:
   {find(host(K.ask(Ev, fs(), 6, "A", [Kit.mark(Ev, 2, fixed(10, 10))], [])), 2) == (((600 - U32.min(LC.measure(fs()), 600)) / 2 + T.space_3() + T.border_width() + T.space_4() + T.space_2() : U32), ((T.space_3() + T.border_width() + body_line() + T.space_3() : U32), (10, 10))) : U32 & (U32 & (U32 & U32))}
 
-# LAW: a work row (a tool call's summary) is one small line (text_sm at leading_ui) tall.
+# LAW: a tool call's row is one small line (text_sm at leading_ui) plus the drop the browser gives its
+# texts under the icon (`.turn__line { align-items: baseline }`: 18.8 px in the browser).
 law tool_line_height:
-  {h_of(box1(K.tool(Ev, "terminal", "shell", "ls", "", False{}, go{}, [K.out(Ev, False{}, "x")]))) == Face.line_px(T.text_sm(), 140) : U32}
+  {h_of(box1(K.tool(Ev, "terminal", "shell", "ls", "", False{}, go{}, [K.out(Ev, False{}, "x")]))) == (Face.line_px(T.text_sm(), 140) + LC.tool_text_drop() : U32) : U32}
 
-# LAW: what a call shows starts space_1 under its summary, space_4 + space_2 in.
+# LAW: what a call shows starts space_1 under its summary (a small line and the icon's drop), space_4 +
+# space_2 in.
 law tool_out_place:
-  {find(host(K.tool(Ev, "terminal", "shell", "ls", "", True{}, go{}, [Kit.mark(Ev, 2, K.out(Ev, False{}, "x"))])), 2) == (0, (Face.line_px(T.text_sm(), 140), (600, (T.space_1() + Face.line_px(T.text_sm(), 140) : U32)))) : U32 & (U32 & (U32 & U32))}
+  {find(host(K.tool(Ev, "terminal", "shell", "ls", "", True{}, go{}, [Kit.mark(Ev, 2, K.out(Ev, False{}, "x"))])), 2) == (0, ((Face.line_px(T.text_sm(), 140) + LC.tool_text_drop() : U32), (600, (T.space_1() + Face.line_px(T.text_sm(), 140) : U32)))) : U32 & (U32 & (U32 & U32))}
 
 # LAW: the working line: space_3 above and below its tallest part (its working_dot), --chat-box-x in.
 law working_padding:
@@ -348,12 +350,13 @@ law table_cell_padding:
   {h_of(box1(K.table(Ev, [[[plain("A")], [plain("B")]], [[plain("C")], [plain("D")]]])))
     == (2 * (2 * T.space_2() + Face.line_px(T.text_md(), 140)) + T.border_width() : U32) : U32}
 
-# LAW: the conversation: space_7 above (its spacer row and the gap), its content --measure less 2 x space_5 wide, centered in its
-# room (the side padding is what centering leaves, rounded down); the person's bubble at the content's
-# right end.
+# LAW: the conversation: its spacer row above (space_7 less msg_gap: the column has no gap, each row of
+# the conversation brings msg_gap above it, ROWS's rows_chunk and row_top), its content --measure less
+# 2 x space_5 wide, centered in its room (the side padding is what centering leaves, rounded down); the
+# person's bubble at the content's right end.
 law chat_padding:
   {find(View.el{"div", [], View.look([View.width{View.fix{1000}}, View.height{View.fix{400}}], [], [], []), [K.chat(Ev, fs(), 1000, 8, [K.chat_pad(Ev), Kit.mark(Ev, 2, K.msg_me(Ev, [plain("Hi")]))])]}, 2)
-    == ((1000 - (1000 - (LC.measure(fs()) - 2 * T.space_5())) / 2 - wid(T.text_lg(), "Hi") - 2 * T.space_3() : U32), (T.space_7(), ((wid(T.text_lg(), "Hi") + 2 * T.space_3() : U32), (body_line() + 2 * T.space_3() : U32)))) : U32 & (U32 & (U32 & U32))}
+    == ((1000 - (1000 - (LC.measure(fs()) - 2 * T.space_5())) / 2 - wid(T.text_lg(), "Hi") - 2 * T.space_3() : U32), ((T.space_7() - T.msg_gap() : U32), ((wid(T.text_lg(), "Hi") + 2 * T.space_3() : U32), (body_line() + 2 * T.space_3() : U32)))) : U32 & (U32 & (U32 & U32))}
 
 # LAW: the measure is 68 advances of "0" at text_md.
 law measure_is_68ch:

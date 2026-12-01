@@ -689,13 +689,25 @@ def more_with_on(-Ev: Data, +th: Look.Theme, +flat: Bool, +open: Bool, +msg: May
     View.el{"summary", Web.attr{"class", "turn__row turn__row--sm"} <> on.click(Ev, msg), LC.row(th, True{}, True{}), [mark_on(Ev, th, "span", True{}, [Kit.icon_on(Ev, th, pick(String, open, "chevron-down", "chevron-right"))]), el(Ev, "span", "turn__main", LC.main(T.space_2()), [line])]}
       <> shown.if(Ev, open, body)}
 
+def relay.all(-Ev: Data, +es: List<&2, View.LaySet>, ns: List<&2, View.Node<Ev>>) -> List<&2, View.Node<Ev>>:
+  match ns:
+    case Nil{}:
+      Nil{}
+    case Con{n, rest}:
+      relay(Ev, es, n) <> relay.all(Ev, es, rest)
+
+# A tool line's parts: the icon, then the name, head and device dropped as the browser drops them
+# (LOOK_CHAT.bend's tool_text_drop).
+def tool.texts(-Ev: Data, +th: Look.Theme, +icon: String, +name: String, +head: String, +device: String) -> List<&2, View.Node<Ev>>:
+  tool_icon_on(Ev, th, icon) <> relay.all(Ev, [View.pad{LC.tool_text_drop(), 0, 0, 0}], kind_on(Ev, th, name) <> what_on(Ev, th, True{}, head) <> opt(View.Node<Ev>, Bool.not(String.is_empty(device)), meta_on(Ev, th, device), []))
+
 # A tool call with its message optional (None: a call still streaming, its line sends nothing).
 def tool_with_on(-Ev: Data, +th: Look.Theme, +icon: String, +name: String, +head: String, +device: String, +open: Bool, +msg: Maybe<&2, Ev>, +body: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
-  more_with_on(Ev, th, False{}, open, msg, line_on(Ev, th, "span", tool_icon_on(Ev, th, icon) <> kind_on(Ev, th, name) <> what_on(Ev, th, True{}, head) <> opt(View.Node<Ev>, Bool.not(String.is_empty(device)), meta_on(Ev, th, device), [])), body)
+  more_with_on(Ev, th, False{}, open, msg, line_on(Ev, th, "span", tool.texts(Ev, th, icon, name, head, device)), body)
 
 # A tool call: its icon, name, head (mono) and device, folding what came of it under it.
 def tool_on(-Ev: Data, +th: Look.Theme, +icon: String, +name: String, +head: String, +device: String, +open: Bool, +msg: Ev, +body: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
-  more_on(Ev, th, False{}, open, msg, line_on(Ev, th, "span", tool_icon_on(Ev, th, icon) <> kind_on(Ev, th, name) <> what_on(Ev, th, True{}, head) <> opt(View.Node<Ev>, Bool.not(String.is_empty(device)), meta_on(Ev, th, device), [])), body)
+  more_on(Ev, th, False{}, open, msg, line_on(Ev, th, "span", tool.texts(Ev, th, icon, name, head, device)), body)
 
 def tool(-Ev: Data, +icon: String, +name: String, +head: String, +device: String, +open: Bool, +msg: Ev, +body: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
   tool_on(Ev, theme(), icon, name, head, device, open, msg, body)
@@ -941,9 +953,10 @@ def reply_heading_on(-Ev: Data, +th: Look.Theme, +k: U32, +spans: List<&2, View.
 def composer_bar_on(-Ev: Data, +th: Look.Theme, +fs: Text.Fbox, +kids: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
   el(Ev, "div", "composer__bar", LC.composer_bar(fs), kids)
 
-# <div>(cards)</div>: the waiting cards, a scroll `id` at most `max_h` tall.
+# <div>(cards)</div>: the waiting cards, a scroll `id` at most `max_h` tall with its frame (on the web the
+# frame is <div style="display:contents">).
 def cards_on(-Ev: Data, +th: Look.Theme, +fs: Text.Fbox, +id: U32, +max_h: U32, +cards: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
-  View.scroll{"div", [], LC.cards(fs, max_h), id, View.vertical{}, False{}, cards}
+  View.el{"div", [Web.style{"display", "contents"}], LC.cards(fs, max_h), [View.scroll{"div", [], LC.cards_inner(max_h), id, View.vertical{}, False{}, cards}]}
 
 # The top bar with ids: the Bot's name a button that opens the Details (the documentation: "Click the
 # Bot's name at the top of the chat (View conversation details)"), marked `id`; the web app's info
@@ -996,13 +1009,6 @@ def details_scroll_on(-Ev: Data, +th: Look.Theme, +close_id: U32, +scroll_id: U3
 def details_layer_scroll_on(-Ev: Data, +th: Look.Theme, +close_id: U32, +scroll_id: U32, +close: Ev, +sections: List<&2, View.Node<Ev>>) -> List<&2, View.Node<Ev>>:
   [View.layer{T.layer_side(), View.window{View.inset{0}, View.inset{0}, View.inset{0}, View.inset{0}}, View.el{"div", [Web.attr{"class", "shade"}, Web.attr{"aria-hidden", "true"}, Web.on{Web.click{close}}], LC.shade(), []}},
    View.layer{T.layer_menu(), View.window{View.inset{0}, View.inset{0}, View.inset{0}, View.free{}}, details_scroll_on(Ev, th, close_id, scroll_id, LC.details_layer(), close, sections)}]
-
-def relay.all(-Ev: Data, +es: List<&2, View.LaySet>, ns: List<&2, View.Node<Ev>>) -> List<&2, View.Node<Ev>>:
-  match ns:
-    case Nil{}:
-      Nil{}
-    case Con{n, rest}:
-      relay(Ev, es, n) <> relay.all(Ev, es, rest)
 
 # A computer whose choices share the row equally (the web app's grid-auto-columns: 1fr); four wrap to
 # two rows of two. `w`: the Details' width (the room is w less panel_padding each side, its left border,

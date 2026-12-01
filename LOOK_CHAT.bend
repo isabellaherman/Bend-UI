@@ -110,6 +110,12 @@ def body_line() -> U32:
   line(T.text_lg(), T.leading_body())
 
 # A line of small text (text_sm at leading_ui): a work row's mark.
+# A tool line's texts under its icon: `.turn__line { align-items: baseline }` puts the 14 px icon's
+# bottom on the text's baseline, so the browser draws the texts 2 px below the line's top and the row
+# 18.8 px tall (measured: Inter at text_sm, leading_ui). Natively the texts take it as padding.
+def tool_text_drop() -> U32:
+  2
+
 def small_line() -> U32:
   line(T.text_sm(), T.leading_ui())
 
@@ -130,7 +136,7 @@ def page() -> View.Look:
 def chat(+th: Look.Theme, +fs: Text.Fbox, +room: U32) -> View.Look:
   +inner = sub0(U32.min(measure(fs), room), (2 * T.space_5() : U32))
   +side = ((room - inner) / 2 : U32)
-  View.look([View.gap{T.msg_gap()}, View.pad{0, side, 0, side}, View.width{View.fill{1}}, View.height{View.fill{1}}, View.align{View.end{}}], [], [], [])
+  View.look([View.gap{0}, View.pad{0, side, 0, side}, View.width{View.fill{1}}, View.height{View.fill{1}}, View.align{View.end{}}], [], [], [])
 
 # The spacer row at each end of the conversation: space_7 with the gap after (or before) it.
 def chat_pad() -> View.Look:
@@ -657,24 +663,42 @@ def reply_heading(+tag: U32) -> View.Look:
 def composer_bar(+fs: Text.Fbox) -> View.Look:
   View.look([View.dir{View.row{}}, View.gap{T.space_hairline()}, View.pad{T.space_1(), 0, 0, 0}, View.width{View.fill{1}}, View.max_w{measure(fs)}, View.self{View.center{}}, View.align{View.center{}}, View.wrap_rows{}], [], [], [])
 
-# The waiting cards: a scroll of its own at most `max_h` tall, as wide as the box, the cards space_3
-# apart (ui.css has nothing between two questions) and focus_halo of room so their halo shows.
+# The waiting cards: at most `max_h` tall, as wide as the box, focus_halo of room around them. The room
+# above and below is the frame's (`cards`), the scroll inside it (`cards_inner`) clips there: a card
+# scrolled under the edge is cut inside the frame, its edge never on the composer's or the
+# conversation's.
 def cards(+fs: Text.Fbox, +max_h: U32) -> View.Look:
-  View.look([View.gap{T.space_3()}, View.pad_all{T.focus_halo()}, View.width{View.fill{1}}, View.max_w{(measure(fs) + 2 * T.focus_halo() : U32)}, View.max_h{max_h}, View.self{View.center{}}, View.align{View.stretch{}}], [], [], [])
+  View.look([View.pad{T.focus_halo(), 0, T.focus_halo(), 0}, View.width{View.fill{1}}, View.max_w{(measure(fs) + 2 * T.focus_halo() : U32)}, View.self{View.center{}}, View.align{View.stretch{}}], [], [], [])
+
+# The scroll of the cards inside their frame: the cards space_3 apart (ui.css has nothing between two
+# questions), focus_halo at their sides so their halo shows.
+def cards_inner(+max_h: U32) -> View.Look:
+  View.look([View.gap{T.space_3()}, View.pad{0, T.focus_halo(), 0, T.focus_halo()}, View.width{View.fill{1}}, View.max_h{(max_h - 2 * T.focus_halo() : U32)}, View.align{View.stretch{}}], [], [], [])
+
+# A command line's height in a card (text_sm at leading_body).
+def card_line() -> U32:
+  line(T.text_sm(), T.leading_body())
+
+# A card's command shown whole in a box of n lines that scrolls (the buttons under it stay).
+def card_box(+n: U32) -> View.Look:
+  View.look([View.max_h{(n * card_line() + 2 * T.space_3() + 2 * T.border_width() : U32)}, View.align{View.stretch{}}], [], [], [])
 
 # How many lines of a card's command show before "Show N more lines": ui.css's `.code-block--clip`
 # (code_clip_lines, under its fade).
 def card_lines() -> U32:
   T.code_clip_lines()
 
-# A command line's height in a card (text_sm at leading_body).
-def card_line() -> U32:
-  line(T.text_sm(), T.leading_body())
-
 # A chunk of the conversation's rows: a column msg_gap apart, as wide as the conversation, its rows
 # placed as the conversation places them (stretched, the bubble at the end).
 def rows_chunk() -> View.Look:
-  View.look([View.gap{T.msg_gap()}, block(), View.align{View.end{}}], [], [], [])
+  View.look([View.gap{T.msg_gap()}, View.pad{T.msg_gap(), 0, 0, 0}, block(), View.align{View.end{}}], [], [], [])
+
+# A row of the conversation that is not a chunk (a stream row, a long reply's group): msg_gap above it
+# (the conversation's column has no gap of its own: each row brings its room, so a long reply's groups
+# can follow each other with the room their blocks keep inside one reply), or `top`; its row placed as
+# the conversation places it.
+def row_top(+top: U32) -> View.Look:
+  View.look([View.pad{top, 0, 0, 0}, block(), View.align{View.end{}}], [], [], [])
 
 # `.side__body` taking the bar's height (its foot, the person, at the bar's bottom).
 def side_body() -> View.Look:
