@@ -1,0 +1,67 @@
+# Proofs of CHAT_LAWS.bend. Every law is about concrete values, so each proof is the checker computing
+# both sides (the drawer, the layout, the looks) and finding them equal.
+import Base
+import ./CHAT_LAWS.bend as L
+
+def L.msg_me_is_its_markup(): {==}
+def L.msg_me_keeps_its_lines(): {==}
+def L.msg_is_its_markup(): {==}
+def L.msg_face_is_its_markup(): {==}
+def L.chat_start_is_its_markup(): {==}
+def L.page_and_chat_are_their_markup(): {==}
+def L.prose_is_its_markup(): {==}
+def L.numbered_list_is_an_ol(): {==}
+def L.paragraph_lines(): {==}
+def L.headings_one_to_six(): {==}
+def L.quote_is_a_blockquote(): {==}
+def L.spans_are_their_markup(): {==}
+def L.table_is_its_markup(): {==}
+def L.code_block_is_its_markup(): {==}
+def L.code_block_bare_clip(): {==}
+def L.diff_lines_and_counts(): {==}
+def L.tool_is_its_markup(): {==}
+def L.tool_open_has_open(): {==}
+def L.folded_block_is_flat_more(): {==}
+def L.turn_row_is_its_markup(): {==}
+def L.working_is_its_markup(): {==}
+def L.ask_is_its_markup(): {==}
+def L.composer_is_its_markup(): {==}
+def L.composer_with_text_sends(): {==}
+def L.side_is_its_markup(): {==}
+def L.topbar_is_its_markup(): {==}
+def L.details_is_its_markup(): {==}
+def L.door_is_its_markup(): {==}
+def L.toasts_markup(): {==}
+def L.details_layer_markup(): {==}
+def L.chat_pad_markup(): {==}
+def L.dark_markup_is_the_same(): {==}
+def L.bubble_padding_and_place(): {==}
+def L.bubble_stops_at_msg_max(): {==}
+def L.face_cell_and_gap(): {==}
+def L.composer_field_heights(): {==}
+def L.composer_grows_to_its_lines(): {==}
+def L.ask_padding_and_gaps(): {==}
+def L.tool_line_height(): {==}
+def L.tool_out_place(): {==}
+def L.working_padding(): {==}
+def L.code_block_heights(): {==}
+def L.code_block_clip_height(): {==}
+def L.prose_spacing(): {==}
+def L.table_cell_padding(): {==}
+def L.chat_padding(): {==}
+def L.measure_is_68ch(): {==}
+def L.chat_colors(): {==}
+def L.code_block_colors(): {==}
+def L.send_disabled_is_invisible(): {==}
+def L.shade_and_details_colors(): {==}
+def L.reply_headings_descend(): {==}
+def L.choices_share_the_row(): {==}
+def L.composer_banner_touches_the_box(): {==}
+def L.topbar_name_opens_details(): {==}
+def L.bar_and_me_markup(): {==}
+def L.bubble_breaks_a_long_word(): {==}
+def L.clip_button_words(): {==}
+def L.streaming_call_sends_nothing(): {==}
+def L.details_body_scrolls(): {==}
+def L.h4_margins(): {==}
+def L.markers_take_no_focus(): {==}
