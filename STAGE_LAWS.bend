@@ -116,6 +116,10 @@ def screen(+k: U32, +v: String) -> View.Node<Ev>:
       View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, False{}, boxes(5n, 30)}
     case 14:
       View.scroll{"div", [], sized(100, 40), 7, View.vertical{}, False{}, [field(v, 5)]}
+    case 26:
+      View.el{"div", [], View.look([View.width{View.fix{400}}, View.height{View.fix{300}}], [], [], []), pick(List<&2, View.Node<Ev>>, String.is_empty(v), [col([btn(1, 1), btn(2, 2)])], [col([btn(1, 1), btn(2, 2)]), View.layer{1, View.window{View.inset{0}, View.inset{0}, View.inset{0}, View.inset{0}}, col([btn(3, 3), btn(4, 4)])}])}
+    case 27:
+      col([btn(1, 1), btn(2, 2), btn(5, 5), View.layer{1, View.below{1, View.start{}, 0}, View.el{"i", [], sized(100, 20), []}}])
     case 15:
       View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, True{}, boxes(pick(Nat, String.is_empty(v), 3n, 4n), 30)}
     case 16:
@@ -543,3 +547,28 @@ def laid.at(+sim: Sim, +k: U32, +sc: U32) -> Layout.Laid<Ev>:
 # shell patches) are its ink (0, 20, 100, 20 points) times 2; at scale 1 the ink itself.
 law scaled_hover_patch_is_ink_times_scale:
   {[Native.states.area(Ev, 0, 2, 0, 0, 0, 0, laid.at(play.at(F(), 16, "", 2, []), 16, 2), laid.at(play.at(F(), 16, "", 2, [move(20, 50)]), 16, 2), 2), Native.states.area(Ev, 0, 2, 0, 0, 0, 0, laid.at(play(F(), 16, "", []), 16, 1), laid.at(play(F(), 16, "", [move(10, 25)]), 16, 1), 1)] == [Paint.Area{0, 40, 200, 40}, Paint.Area{0, 20, 100, 20}] : List<&2, Paint.Area>}
+
+# ---------- What the keyboard can reach ----------
+
+# The app's value changed on screen k (26: buttons #1, #2 and, when the value is not empty, a full-window layer holding #3, #4; 27: #1, #2, #5 and a layer over #2's box), laid out again.
+def sim.seek(+ff: Face.Fonts, +k: U32, +sim: Sim, +v: String) -> Sim:
+  match sim:
+    case Sim{+s, +t, v0}:
+      Sim{seen.s(see(ff, k, s, v)), t, v}
+
+def fo(+sim: Sim) -> U32:
+  Stage.focused(Ev, stage(sim))
+
+# LAW: with a full-window layer open over buttons #1 and #2, Tab and Shift+Tab cycle the layer's #3 and #4
+# only, wrapping inside it.
+law tab_stays_in_a_full_window_layer:
+  {[fo(play(F(), 26, "x", [key(9)])), fo(play(F(), 26, "x", [key(9), key(9)])), fo(play(F(), 26, "x", [key(9), key(9), key(9)])), fo(play(F(), 26, "x", [key(25)])), fo(play(F(), 26, "x", [key(25), key(25)]))] == [3, 4, 3, 4, 3] : List<&2, U32>}
+
+# LAW: a layer covering only #2's box: #1 and #5, outside it, stay in the cycle; #2 does not.
+law tab_skips_what_a_layer_covers:
+  {[fo(play(F(), 27, "", [key(9)])), fo(play(F(), 27, "", [key(9), key(9)])), fo(play(F(), 27, "", [key(9), key(9), key(9)]))] == [1, 5, 1] : List<&2, U32>}
+
+# LAW: the layer closing gives the whole screen back to Tab (its focused #3 is gone: no focus, then #1);
+# a layer opening over the focused #1 moves the focus to the layer's first control, #3.
+law layers_closing_and_opening_move_the_focus:
+  {[fo(sim.seek(F(), 26, play(F(), 26, "x", [key(9)]), "")), fo(step(F(), 26, sim.seek(F(), 26, play(F(), 26, "x", [key(9)]), ""), key(9))), fo(sim.seek(F(), 26, play(F(), 26, "", [key(9)]), "x"))] == [0, 1, 3] : List<&2, U32>}

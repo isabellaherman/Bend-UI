@@ -40,3 +40,6 @@ def L.scaled_wheel_scrolls_points(): {==}
 def L.scaled_wheel_keeps_the_remainder(): {==}
 def L.scale_one_changes_no_event(): {==}
 def L.scaled_hover_patch_is_ink_times_scale(): {==}
+def L.tab_stays_in_a_full_window_layer(): {==}
+def L.tab_skips_what_a_layer_covers(): {==}
+def L.layers_closing_and_opening_move_the_focus(): {==}

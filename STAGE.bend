@@ -86,7 +86,11 @@
 #   the paragraph, and moving with the button down extends from where the press began (by words after
 #   a double click). A press on a node with an id and a click or key handler makes it the focus without
 #   showing it (the web's :focus-visible); a press on nothing focusable clears the focus. Tab and
-#   Shift+Tab walk `out.focus` (wrapping; from nothing, the first or the last) and show the focus;
+#   Shift+Tab walk `out.focus` less what the keyboard cannot reach (`reachable`: what a click could
+#   reach, so with a layer's box over the screen the cycle is that layer's controls, wrapping inside
+#   it), from nothing the first or the last, and show the focus. A focused node that a layer opening
+#   covers moves to the first entry of `out.focus` when it can be reached (the front layer's first
+#   control), else to nothing; its field sends no change then (like a field removed);
 #   Tab into a field selects its text (macOS). Moving the focus by the keyboard (Tab, the app's
 #   `focus`), and any key or text going to the focused node, first brings it into view in every
 #   scroll around it (`reveal`: the least movement that shows it whole, or its start when it is
@@ -1189,9 +1193,74 @@ def fed.reveal.field(-Ev: Data, +f: Fed<Ev>, +out: Layout.Out<Ev>) -> Fed<Ev>:
     case Fed{+st, t, w, c}:
       Fed{reveal(Ev, st, out, fid(Ev, st)), t, w, c}
 
+# ---------- What the keyboard can reach ----------
+
+def clampv(+v: U32, +a: U32, +len: U32) -> U32:
+  pick(U32, slt(v, a), a, pick(U32, slt(v, (a + len : U32)), v, (a + len - pick(U32, U32.is_eq(len, 0), 0, 1) : U32)))
+
+# A point tested for a node, and what must be found there: the node, or the innermost scroll that hides
+# the point (`set`: that scroll is chosen).
+type Rp is Data:
+  Rp{x: U32, y: U32, t: U32, set: Bool}
+
+def reach.go(-Ev: Data, as: List<&2, Layout.Abs<Ev>>, +p: Rp) -> Rp:
+  match as:
+    case Nil{}:
+      p
+    case Con{Layout.Abs{+vx, +vy, +vw, +vh, Layout.scroll{+sid, cw, ch, ox, oy}}, rest}:
+      match p:
+        case Rp{+x, +y, +t, +set}:
+          +nx = clampv(x, vx, vw)
+          +ny = clampv(y, vy, vh)
+          +moved = Bool.not(U32.is_eq(nx, x)) || Bool.not(U32.is_eq(ny, y))
+          reach.go(Ev, rest, Rp{nx, ny, pick(U32, moved && Bool.not(set), sid, t), set || moved})
+    case Con{a, rest}:
+      reach.go(Ev, rest, p)
+
+def has.id(-Ev: Data, as: List<&2, Layout.Abs<Ev>>, +id: U32) -> Bool:
+  match as:
+    case Nil{}:
+      False{}
+    case Con{+a, rest}:
+      U32.is_eq(what.id(Ev, abs.what(Ev, a)), id) || has.id(Ev, rest, id)
+
+def reach.test(-Ev: Data, +l: Layout.Laid<Ev>, +r: Rp) -> Bool:
+  match r:
+    case Rp{+x, +y, +t, set}:
+      has.id(Ev, Layout.at_point(Ev, l, x, y), t)
+
+def reach.at(-Ev: Data, +l: Layout.Laid<Ev>, +m: Maybe<&2, Layout.Abs<Ev>>, +id: U32) -> Bool:
+  match m:
+    case None{}:
+      False{}
+    case Some{Layout.Abs{+x, +y, +w, +h, wh}}:
+      reach.test(Ev, l, reach.go(Ev, Layout.above(Ev, l, id), Rp{(x + w / 2 : U32), (y + h / 2 : U32), id, False{}}))
+
+# Whether the keyboard can reach the node with this id: what a click could reach. Its box's centre is
+# taken (`locate`); if a scroll around it hides that point, the point is brought into each enclosing
+# scroll's viewport (innermost first) and the innermost scroll that hid it stands for the node (a row to
+# be revealed is reachable when its scroll is). Reachable when `at_point` there lists the node (or that
+# scroll): `at_point` stops at a layer's cover, so nothing behind a layer's box is reachable. A node whose
+# centre is under a layer's box is not reachable, even when part of it shows.
+def reachable(-Ev: Data, +out: Layout.Out<Ev>, +id: U32) -> Bool:
+  +l = Layout.out.laid(Ev, out)
+  reach.at(Ev, l, Layout.locate(Ev, l, id), id)
+
+def reach.keep(-Ev: Data, xs: List<&2, U32>, +out: Layout.Out<Ev>) -> List<&2, U32>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case Con{+x, rest}:
+      +more = reach.keep(Ev, rest, out)
+      pick(List<&2, U32>, reachable(Ev, out, x), x <> more, more)
+
+# The focus order the keyboard walks: `out.focus` (the front layer's first) less what cannot be reached.
+def focus.order(-Ev: Data, +out: Layout.Out<Ev>) -> List<&2, U32>:
+  reach.keep(Ev, Layout.out.focus(Ev, out), out)
+
 # Tab and Shift+Tab: the next (previous) id of the focus order, shown; a field gets its text selected.
 def tab(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +back: Bool) -> Fed<Ev>:
-  +xs = Layout.out.focus(Ev, out)
+  +xs = focus.order(Ev, out)
   +id = walk.next(pick(List<&2, U32>, back, rev.u(xs, Nil{}), xs), foc.id(s.foc(Ev, s)))
   +fl = is_field_id(Ev, out, id)
   pick(Fed<Ev>, U32.is_eq(id, 0), fed0(Ev, s), fed.reveal(Ev, sf.fed(Ev, refocus(Ev, s, out, id, True{}, fl, at_end(), 0, False{}), fl, Nil{}), out, id))
@@ -1904,11 +1973,23 @@ def took.with(-Ev: Data, +s: Stage<Ev>, r: IMap.IMap<&2, Layout.Scrolled> & Bool
 # What the layout answered: each scroll's offset adopted (scrolls no longer on the screen dropped),
 # the focused field's text shift, the focus dropped when its id left the focus order, the hover found
 # again under the pointer (what is under it may have moved).
+def first.u(+xs: List<&2, U32>) -> U32:
+  match xs:
+    case Nil{}:
+      0
+    case Con{x, rest}:
+      x
+
 def took(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>) -> Stage<Ev>:
   +s1 = took.with(Ev, s, took.scrolls(Layout.out.scrolls(Ev, out), s.scrolls(Ev, s), IMap.new(&2, Layout.Scrolled), False{}))
   +f = s.foc(Ev, s1)
   +gone = Bool.not(U32.is_eq(foc.id(f), 0)) && Bool.not(has(Layout.out.focus(Ev, out), foc.id(f)))
-  +s2 = pick(Stage<Ev>, gone, bump(Ev, with.fd(Ev, with.foc(Ev, s1, Foc{0, False{}, False{}, foc.win(f)}), fd0()), True{}), with.fd(Ev, s1, fd.with_shift(s.fd(Ev, s1), Layout.out.shift_x(Ev, out), Layout.out.shift_y(Ev, out))))
+  +covered = Bool.not(gone) && Bool.not(U32.is_eq(foc.id(f), 0)) && Bool.not(reachable(Ev, out, foc.id(f)))
+  +first = first.u(Layout.out.focus(Ev, out))
+  +to = pick(U32, Bool.not(U32.is_eq(first, 0)) && reachable(Ev, out, first), first, 0)
+  +tofl = is_field_id(Ev, out, to)
+  +s1b = pick(Stage<Ev>, covered, bump(Ev, with.fd(Ev, with.foc(Ev, s1, Foc{to, foc.shown(f), tofl, foc.win(f)}), fd.fresh(at_end(), at_end(), False{})), True{}), s1)
+  +s2 = pick(Stage<Ev>, gone, bump(Ev, with.fd(Ev, with.foc(Ev, s1b, Foc{0, False{}, False{}, foc.win(f)}), fd0()), True{}), with.fd(Ev, s1b, fd.with_shift(s.fd(Ev, s1b), Layout.out.shift_x(Ev, out), Layout.out.shift_y(Ev, out))))
   +p = s.ptr(Ev, s2)
   pick(Stage<Ev>, ptr.in(p), with.ptr(Ev, s2, Ptr{ptr.x(p), ptr.y(p), True{}, ptr.buttons(p), first_id(Ev, hits(Ev, out, ptr.x(p), ptr.y(p))), ptr.press(p)}), s2)
 
