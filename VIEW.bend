@@ -136,6 +136,8 @@ type Leading is Data:
 # - pre: line breaks kept, never wrapped (white-space: pre).
 # - pre_wrap: line breaks kept, and wrapped at spaces (white-space: pre-wrap, `.msg--me`).
 # - break_any: wrapped at spaces, and a word too long is broken anywhere (overflow-wrap: anywhere, `.msg`).
+# - pre_wrap_any: line breaks and spaces kept, wrapped at spaces, and a word too long is broken anywhere
+#   (white-space: pre-wrap with overflow-wrap: anywhere: ui.css's `.msg` bubble holding a person's text).
 type Wrap is Data:
   wrap{}
   nowrap{}
@@ -143,6 +145,7 @@ type Wrap is Data:
   pre{}
   pre_wrap{}
   break_any{}
+  pre_wrap_any{}
 
 type TextAlign is Data:
   text_start{}

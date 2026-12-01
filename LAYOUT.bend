@@ -1091,6 +1091,8 @@ def wrap.code(+w: View.Wrap) -> U32:
       4
     case View.break_any{}:
       5
+    case View.pre_wrap_any{}:
+      6
 
 def ta.code(+a: View.TextAlign) -> U32:
   match a:

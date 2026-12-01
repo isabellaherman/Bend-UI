@@ -231,3 +231,31 @@ law a_pad_is_room_around_its_run:
 # 256 = 1011/64 px, 16 px).
 law a_pad_breaks_with_its_run:
   {(Text.texts(padded(View.break_any{}, 1)), Text.widths(padded(View.break_any{}, 1))) == (["A ", "B ", "C"], [8, 16, 8]) : List<&2, String> & List<&2, U32>}
+
+# ---------- pre_wrap_any: pre-wrap with overflow-wrap: anywhere ----------
+
+def aaa(n: Nat, +acc: String) -> String:
+  match n:
+    case 0n:
+      acc
+    case 1n+m:
+      aaa(m, SCon{Chr{65}, acc})
+
+# LAW: newlines and runs of spaces are kept, and lines wrap at spaces: in 40 px, "AA  BB" (two spaces,
+# 2412/64 px) then the written line "CC DD EE" (3410/64 px) wrapped after DD.
+law pre_wrap_any_keeps_lines_and_spaces:
+  {Text.texts(Text.set(F(), pen(View.pre_wrap_any{}), 40, "AA  BB\nCC DD EE")) == ["AA  BB", "CC DD ", "EE"] : List<&2, String>}
+
+# LAW: a word of 300 characters is broken at the width: 12 A (5988/64 px, 94 px) a line in 100 px, 25
+# lines of 18 px.
+law pre_wrap_any_breaks_a_long_word:
+  {(Text.height(Text.set(F(), pen(View.pre_wrap_any{}), 100, aaa(300n, SNil{}))), Text.width(Text.set(F(), pen(View.pre_wrap_any{}), 100, aaa(300n, SNil{})))) == (450, 94) : U32 & U32}
+
+# LAW: never inside a cluster: in 1 px, e + U+0301 stays one line.
+law pre_wrap_any_keeps_clusters:
+  {Text.texts(Text.set(F(), pen(View.pre_wrap_any{}), 1, cps([101, 769, 66]))) == [cps([101, 769]), "B"] : List<&2, String>}
+
+# LAW: its min-content width is its widest character (a word may break anywhere): 499/64 px, 8 px; its
+# max-content the widest written line ("AAAA BB": 6 * 499 + 208 = 3202/64 px, 51 px).
+law pre_wrap_any_min_and_max_content:
+  {(Text.min_px(Text.measure1(F(), Text.mode(View.pre_wrap_any{}), body(), "AAAA BB\nA")), Text.max_px(Text.measure1(F(), Text.mode(View.pre_wrap_any{}), body(), "AAAA BB\nA"))) == (8, 51) : U32 & U32}

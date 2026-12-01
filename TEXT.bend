@@ -41,6 +41,8 @@
 #   pre       yes   yes -     -      -      white-space: pre
 #   pre_wrap  yes   yes yes   -      -      white-space: pre-wrap
 #   break_any -     -   yes   yes    -      normal + overflow-wrap: anywhere
+#   pre_wrap_any yes yes yes  yes    -      pre-wrap + overflow-wrap: anywhere (a field of several
+#                                           lines' mode, but a final newline makes no empty line)
 #   field 1   yes   -   -     -      -      an input: a newline in its value shows as a space
 #   field n   yes   yes yes   yes    -      a textarea
 #
@@ -184,6 +186,8 @@ def mode(+w: View.Wrap) -> Mode:
       Mode{True{}, True{}, False{}, False{}, True{}, False{}}
     case View.break_any{}:
       Mode{False{}, True{}, True{}, False{}, False{}, False{}}
+    case View.pre_wrap_any{}:
+      Mode{True{}, True{}, True{}, False{}, True{}, False{}}
 
 # A field's text: kept as typed; one line never wraps and shows a newline as a space, several lines
 # break at newlines, wrap and break a long word.

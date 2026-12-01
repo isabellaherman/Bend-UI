@@ -45,3 +45,7 @@ def L.a_zwj_sequence_is_one_step(): {==}
 def L.a_variation_selector_sticks_to_its_base(): {==}
 def L.a_pad_is_room_around_its_run(): {==}
 def L.a_pad_breaks_with_its_run(): {==}
+def L.pre_wrap_any_keeps_lines_and_spaces(): {==}
+def L.pre_wrap_any_breaks_a_long_word(): {==}
+def L.pre_wrap_any_keeps_clusters(): {==}
+def L.pre_wrap_any_min_and_max_content(): {==}
