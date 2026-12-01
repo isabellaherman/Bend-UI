@@ -270,6 +270,15 @@ def ground(-Ev: Data, +s: Shell<Ev>, +ff: Text.Fbox) -> Shell<Ev>:
     case Shell{st, c, o, f0, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
       Shell{Stage.bump(Ev, st, True{}), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}
 
+# The app sends the scroll with this id to its end (a chat after the person sent a message): at the
+# next draw it is at its end and, a `stick` scroll, stuck there following new content until the person
+# scrolls away (STAGE.bend's `to_end`). An id that is no scroll on the screen: nothing. It counts as a
+# change: the next draw lays out and paints the frame.
+def to_end(-Ev: Data, +s: Shell<Ev>, +id: U32) -> Shell<Ev>:
+  match s:
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
+      Shell{Stage.to_end(Ev, st, id), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}
+
 # The app moves the focus (APP.bend's focus{id}); the field it leaves sends its change with the next
 # frame's messages.
 def focus(-Ev: Data, +s: Shell<Ev>, +id: U32) -> Shell<Ev>:

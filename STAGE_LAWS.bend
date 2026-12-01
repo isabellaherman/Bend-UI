@@ -114,6 +114,8 @@ def screen(+k: U32, +v: String) -> View.Node<Ev>:
       View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, False{}, boxes(5n, 30)}
     case 14:
       View.scroll{"div", [], sized(100, 40), 7, View.vertical{}, False{}, [field(v, 5)]}
+    case 15:
+      View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, True{}, boxes(pick(Nat, String.is_empty(v), 3n, 4n), 30)}
     case _:
       View.el{"div", [Web.on{Web.key_down{kd{0}}}], View.look([], [], [], []), [field(v, 1)]}
 
@@ -438,3 +440,29 @@ law small_wheel_steps_add_up:
 # Return does.
 law cmd_return_does_not_click_a_button:
   {[told(play(F(), 3, "ab", [key(9), key(9), key(65591), key(13)])), told(play(F(), 3, "ab", [key(9), key(9), key(65595), key(13)])), told(play(F(), 3, "ab", [key(9), key(9), key(13)]))] == [[Stage.Told{kd{5}, k("tab", 0, 9)}], [Stage.Told{kd{5}, k("tab", 0, 9)}], [Stage.Told{kd{5}, k("tab", 0, 9)}, Stage.Told{go{1}, none()}]] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# ---------- The app sends a scroll to its end ----------
+
+def sim.to_end(+sim: Sim, +id: U32) -> Sim:
+  match sim:
+    case Sim{+s, +t, +v}:
+      Sim{Stage.to_end(Ev, s, id), t, v}
+
+# The app's value changed (here: the stick scroll of screen 15 grows a row), laid out again.
+def sim.grow(+ff: Face.Fonts, +sim: Sim, +v: String) -> Sim:
+  match sim:
+    case Sim{+s, +t, v0}:
+      Sim{seen.s(see(ff, 15, s, v)), t, v}
+
+def sc.of(+sim: Sim) -> Layout.Scrolled:
+  Stage.scrolled(Ev, stage(sim), 7)
+
+# LAW: a stick scroll (three rows of 30 in 50 px: its end is 40) scrolled up by the wheel is unstuck at
+# 30; `to_end` puts it at its end, stuck; a row arriving keeps it at the (new) end, 70; a wheel up
+# afterwards unsticks it.
+law to_end_sticks_until_scrolled_away:
+  {[sc.of(play(F(), 15, "", [wheel(10, 10, 10)])), sc.of(fin(F(), 15, sim.to_end(play(F(), 15, "", [wheel(10, 10, 10)]), 7))), sc.of(sim.grow(F(), fin(F(), 15, sim.to_end(play(F(), 15, "", [wheel(10, 10, 10)]), 7)), "x")), sc.of(step(F(), 15, sim.grow(F(), fin(F(), 15, sim.to_end(play(F(), 15, "", [wheel(10, 10, 10)]), 7)), "x"), wheel(10, 10, 10)))] == [Layout.Scrolled{0, 30, False{}}, Layout.Scrolled{0, 40, True{}}, Layout.Scrolled{0, 70, True{}}, Layout.Scrolled{0, 60, False{}}] : List<&2, Layout.Scrolled>}
+
+# LAW: `to_end` of an id that is no scroll on the screen changes nothing.
+law to_end_of_no_scroll_does_nothing:
+  {Stage.rev(Ev, Stage.to_end(Ev, stage(play(F(), 15, "", [])), 99)) == Stage.rev(Ev, stage(play(F(), 15, "", []))) : U32}

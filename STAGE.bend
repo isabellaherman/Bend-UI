@@ -1822,3 +1822,15 @@ def took(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>) -> Stage<Ev>:
   +s2 = pick(Stage<Ev>, gone, bump(Ev, with.fd(Ev, with.foc(Ev, s1, Foc{0, False{}, False{}, foc.win(f)}), fd0()), True{}), with.fd(Ev, s1, fd.with_shift(s.fd(Ev, s1), Layout.out.shift_x(Ev, out), Layout.out.shift_y(Ev, out))))
   +p = s.ptr(Ev, s2)
   pick(Stage<Ev>, ptr.in(p), with.ptr(Ev, s2, Ptr{ptr.x(p), ptr.y(p), True{}, ptr.buttons(p), first_id(Ev, hits(Ev, out, ptr.x(p), ptr.y(p))), ptr.press(p)}), s2)
+
+# ---------- The app sends a scroll to its end ----------
+
+# The scroll with this id (one the stage holds: on the screen at the last layout) goes to its end at
+# the next layout: it is marked stuck, which a `stick` scroll's layout reads as "at the end" (LAYOUT.bend
+# puts a stuck stick scroll at content - viewport, a virtual one at the end of all its rows, measured or
+# estimated, without a large offset); it stays stuck, following new content, until the person scrolls
+# it away. Its offset is also asked at the far end, which a scroll that is not `stick` is clamped to (a
+# virtual one then to the end as estimated). Any other id: nothing. `rev` moves: the next draw lays out.
+def to_end(-Ev: Data, +s: Stage<Ev>, +id: U32) -> Stage<Ev>:
+  +m = IMap.find.go(Layout.Scrolled, IMap.path(id), s.scrolls(Ev, s))
+  pick(Stage<Ev>, Maybe.is_some(&2, Layout.Scrolled, m), bump(Ev, with.rem(Ev, with.scrolls(Ev, s, IMap.set(&2, Layout.Scrolled, s.scrolls(Ev, s), id, Layout.Scrolled{sc.x(IMap.at(Layout.Scrolled, Layout.scroll0(), s.scrolls(Ev, s), id)), 2147483647, True{}})), IMap.del(&2, Layout.Scrolled, s.rem(Ev, s), id)), True{}), s)

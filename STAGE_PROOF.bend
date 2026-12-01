@@ -32,3 +32,5 @@ def L.the_caret_line_of_a_tall_field_shows(): {==}
 def L.a_refused_edit_puts_the_caret_back(): {==}
 def L.small_wheel_steps_add_up(): {==}
 def L.cmd_return_does_not_click_a_button(): {==}
+def L.to_end_sticks_until_scrolled_away(): {==}
+def L.to_end_of_no_scroll_does_nothing(): {==}
