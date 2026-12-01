@@ -1137,3 +1137,18 @@ def routine_row_on(-Ev: Data, +th: Look.Theme, +open_id: U32, +switch_id: U32, +
 # under it when open. Written here: what a run looks like in chat is not documented.
 def run_line_on(-Ev: Data, +th: Look.Theme, +open: Bool, +msg: Ev, +title: String, +sub: String, +body: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
   more_with_on(Ev, th, True{}, open, Some{msg}, line_on(Ev, th, "span", [tool_icon_on(Ev, th, "calendar"), kind_on(Ev, th, title), what_on(Ev, th, False{}, sub)]), body)
+
+# Text kept as written, in the text face: <p class="pre">TEXT</p> (a skill's text, a used skill's text).
+def says_pre_on(-Ev: Data, +th: Look.Theme, +text: String) -> View.Node<Ev>:
+  View.el{"p", [Web.attr{"class", "pre"}], LC.pre_text(th), [View.text{text}]}
+
+# A card's field: <div class="card-field"><span class="detail">LABEL</span><p class="pre">VALUE</p></div>:
+# the label quiet, the value in the text face, kept as written. Written here: a routine's or a skill's
+# card shows what would be saved as labelled fields, not a command.
+def card_field_on(-Ev: Data, +th: Look.Theme, +label: String, +value: String) -> View.Node<Ev>:
+  el(Ev, "div", "card-field", LC.card_field(), [Kit.says_on(Ev, th, "span", "detail", label), says_pre_on(Ev, th, value)])
+
+# A card's fields in a box at most `lines` card lines tall that scrolls (marked `id`), so a long text
+# stays readable and the card's buttons stay under it.
+def card_fields_on(-Ev: Data, +th: Look.Theme, +id: U32, +lines: U32, +fields: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  View.scroll{"div", [Web.attr{"class", "card-fields"}], LC.card_fields(lines), id, View.vertical{}, False{}, fields}

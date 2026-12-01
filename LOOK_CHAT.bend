@@ -740,6 +740,22 @@ def switch_knob(+th: Look.Theme, +on: Bool) -> View.Look:
   View.look([View.width{View.fix{(switch_h() - 2 * switch_pad() : U32)}}, View.height{View.fix{(switch_h() - 2 * switch_pad() : U32)}}],
     [View.bg{pick(U32, on, col(th, Look.c_accent_fg{}), col(th, Look.c_surface{}))}, View.radius{T.radius_full()}], [], [])
 
-# A run's instruction, opened under its line, starts under the line's text (past the chevron's mark).
+# A run's instruction (or a used skill's text), opened under its line, starts under the line's label:
+# past the chevron's mark and the line's own icon (each icon_sm wide, space_2 after it) and the label's
+# own step in (a hairline).
 def run_indent() -> U32:
-  (T.icon_sm() + T.space_2() : U32)
+  (2 * (T.icon_sm() + T.space_2()) + T.space_hairline() : U32)
+
+# Text kept as written (line breaks and spaces), wrapped at spaces, a long word broken anywhere: a
+# skill's text, a card field's value. role_detail's size in the text color (not the quiet detail color).
+def pre_text(+th: Look.Theme) -> View.Look:
+  View.look([block(), View.min_w{0}], [], [View.size{T.role_detail()}, View.line{Look.leading(T.leading_ui())}, View.color{col(th, Look.c_text{})}, View.wrapping{View.pre_wrap_any{}}], [])
+
+# A card's field: its label over its value, a hairline apart.
+def card_field() -> View.Look:
+  View.look([View.gap{T.space_hairline()}, block(), View.align{View.stretch{}}], [], [], [])
+
+# A card's fields: a column space_2 apart, at most `n` card lines tall (then it scrolls), as wide as the
+# card.
+def card_fields(+n: U32) -> View.Look:
+  View.look([View.gap{T.space_2()}, View.max_h{(n * card_line() + 2 * T.space_3() : U32)}, View.align{View.stretch{}}, block()], [], [], [])

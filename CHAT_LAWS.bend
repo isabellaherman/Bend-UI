@@ -556,3 +556,9 @@ law switch_markup:
 # border-strong when off; the knob 14 round.
 law switch_look:
   {(LC.switch_w(), LC.switch_h(), (LC.switch_h() - 2 * LC.switch_pad() : U32)) == (32, 18, 14) : U32 & U32 & U32}
+
+# LAW: a card's field: the label quiet (detail), the value kept as written (pre); the fields in a box
+# that scrolls.
+law card_field_markup:
+  {(draw(K.card_field_on(Ev, Look.light{}, "Instructions", "line 1\n  line 2")), draw(K.says_pre_on(Ev, Look.light{}, "a\nb")))
+    == (dv("card-field", [sp("detail", "Instructions"), node("p", [at("class", "pre")], [txt("line 1\n  line 2")])]), node("p", [at("class", "pre")], [txt("a\nb")])) : Web.HTML<Ev> & Web.HTML<Ev>}
