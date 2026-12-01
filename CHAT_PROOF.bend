@@ -65,3 +65,10 @@ def L.streaming_call_sends_nothing(): {==}
 def L.details_body_scrolls(): {==}
 def L.h4_margins(): {==}
 def L.markers_take_no_focus(): {==}
+def L.rule_input_markup(): {==}
+def L.rule_form_markup(): {==}
+def L.rule_row_markup(): {==}
+def L.rule_edit_markup(): {==}
+def L.ask_plain_dot(): {==}
+def L.closed_line_markup(): {==}
+def L.rule_text_markup(): {==}

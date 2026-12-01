@@ -744,11 +744,17 @@ def ask_button(-Ev: Data, +main: Bool, +label: String, +msg: Ev) -> View.Node<Ev
 
 # <div class="ask"><div class="turn__row"><div class="turn__mark"><span class="dot dot--warning"></span></div>
 # <div class="turn__main"><span class="ask__title">…</span>(more)<div class="turn__actions">(buttons)</div></div></div></div>:
-# the question that waits, at most three composers tall (it scrolls inside: `id`).
-def ask_on(-Ev: Data, +th: Look.Theme, +fs: Text.Fbox, +id: U32, +title: String, +more: List<&2, View.Node<Ev>>, +buttons: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
-  View.scroll{"div", [Web.attr{"class", "ask"}], LC.ask(th, fs), id, View.vertical{}, False{},
-    [el(Ev, "div", "turn__row", LC.row(th, False{}, False{}), [mark_on(Ev, th, "div", False{}, [Kit.dot_on(Ev, th, [Ui.dot_warning{}])]),
+# the question that waits, at most three composers tall (it scrolls inside: `id`). ask_with_on takes its
+# dot's modifiers: a question that no longer waits (a closed card) takes the plain dot
+# (<span class="dot"></span>), the box's plain border and no halo (LOOK_CHAT's ask_quiet), and the
+# class `ask ask--closed`; ask_on, the waiting one.
+def ask_with_on(-Ev: Data, +th: Look.Theme, +fs: Text.Fbox, +id: U32, +waiting: Bool, +title: String, +more: List<&2, View.Node<Ev>>, +buttons: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  View.scroll{"div", [Web.attr{"class", pick(String, waiting, "ask", "ask ask--closed")}], pick(View.Look, waiting, LC.ask(th, fs), LC.ask_quiet(th, fs)), id, View.vertical{}, False{},
+    [el(Ev, "div", "turn__row", LC.row(th, False{}, False{}), [mark_on(Ev, th, "div", False{}, [Kit.dot_on(Ev, th, pick(List<&2, Ui.Dot>, waiting, [Ui.dot_warning{}], []))]),
       el(Ev, "div", "turn__main", LC.main(T.space_3()), text_in(Ev, "span", "ask__title", LC.ask_title(th), title) <> cat(View.Node<Ev>, more, [el(Ev, "div", "turn__actions", LC.actions(), buttons)]))])]}
+
+def ask_on(-Ev: Data, +th: Look.Theme, +fs: Text.Fbox, +id: U32, +title: String, +more: List<&2, View.Node<Ev>>, +buttons: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  ask_with_on(Ev, th, fs, id, True{}, title, more, buttons)
 
 def ask(-Ev: Data, +fs: Text.Fbox, +id: U32, +title: String, +more: List<&2, View.Node<Ev>>, +buttons: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
   ask_on(Ev, theme(), fs, id, title, more, buttons)
@@ -1037,3 +1043,56 @@ def item_with_on(-Ev: Data, +th: Look.Theme, +id: U32, +title: String, +what: St
 # <div class="side__head">(head)</div><nav class="side__body" aria-label="Bots">(body)</nav>(foot)</aside>.
 def side_foot_on(-Ev: Data, +th: Look.Theme, +head: List<&2, View.Node<Ev>>, +body: List<&2, View.Node<Ev>>, +foot: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
   el(Ev, "aside", "side is-open", LC.side(th), el(Ev, "div", "side__head", LC.side_head(), head) <> View.el{"nav", [Web.attr{"class", "side__body"}, Web.attr{"aria-label", "Bots"}], LC.side_body(), body} <> foot)
+
+# ---------- Custom rules: adding and editing ----------
+
+# A rule's one-line field: <input class="input input--sm" id=ID value=VALUE placeholder=HINT aria-label=NAME>,
+# sending `typing` on input and `keyed` on a key (Enter adds or saves; the screen decides).
+def rule_input_on(-Ev: Data, +th: Look.Theme, +id: String, +value: String, +hint: String, +name: String, +typing: Ev, +keyed: Ev) -> View.Node<Ev>:
+  Kit.input_with_on(Ev, th, [Ui.input_sm{}], "", [Web.attr{"id", id}, Web.attr{"value", value}, Web.attr{"placeholder", hint}, Web.attr{"aria-label", name}, Web.on{Web.input{typing}}, Web.on{Web.key_down{keyed}}])
+
+# The same field holding a rule of several lines: <textarea class="input input--sm" id=ID rows=LINES …>
+# showing `lines` lines (a rule a card made may hold a command of several lines).
+def rule_text_on(-Ev: Data, +th: Look.Theme, +id: String, +value: String, +name: String, +lines: U32, +typing: Ev, +keyed: Ev) -> View.Node<Ev>:
+  View.field{"textarea", [Web.attr{"class", "input input--sm"}, Web.attr{"id", id}, Web.attr{"rows", U32.show(lines)}, Web.attr{"aria-label", name}, Web.prop{"value", value}, Web.on{Web.input{typing}}, Web.on{Web.key_down{keyed}}],
+    Look.input(th, [Ui.input_sm{}], False{}), Kit.id_of(id), value, "", lines}
+
+# A choice that shows the focus ring (`.btn:focus-visible`'s outline) when it has the focus: the kit's
+# segmented choices show none natively.
+def ringed(-Ev: Data, +th: Look.Theme, +n: View.Node<Ev>) -> View.Node<Ev>:
+  match n:
+    case View.el{t, a, View.Look.of{l, sk, ik, st}, ks}:
+      View.el{t, a, View.Look.of{l, sk, ik, View.states.all([Look.outline(th)], st)}, ks}
+    case View.mark{i, k}:
+      View.mark{i, ringed(Ev, th, k)}
+    case other:
+      other
+
+# A closed question's line (GROK_V1.md 4.6: "A closed card shows **Expired** and says the Bot didn't do
+# the action"): <div class="turn__line"><span class="item-title">LABEL</span><span class="turn__note">TEXT</span></div>,
+# the label set apart and stronger than the sentence.
+def closed_line_on(-Ev: Data, +th: Look.Theme, +label: String, +text: String) -> View.Node<Ev>:
+  el(Ev, "div", "turn__line", LC.outline_row(), [Kit.says_on(Ev, th, "span", "item-title", label), note_on(Ev, th, False{}, text)])
+
+# The form that adds a rule (GROK_V1.md 4.5): <div class="outline__item">(field: its label over the
+# input, a <label class="field">)<div class="field"><span class="field__label">SHOULD</span>(a
+# segmented named SHOULD of the choices)</div><div class="turn__actions">(the button)</div></div>.
+def rule_form_on(-Ev: Data, +th: Look.Theme, +field: View.Node<Ev>, +should: String, +choices: List<&2, View.Node<Ev>>, +button: View.Node<Ev>) -> View.Node<Ev>:
+  el(Ev, "div", "outline__item", LC.outline_item(), [field,
+    View.el{"div", [Web.attr{"class", "field"}], Look.field(), [Kit.field_label_on(Ev, th, should), Kit.segmented_on(Ev, th, [], should, choices)]},
+    el(Ev, "div", "turn__actions", LC.actions(), [button])])
+
+# A rule with its two icon buttons at the end (natively its text takes the rest of the row, so the
+# buttons line up at the right), each marked by the caller's id: <div class="outline__row">
+# <div class="outline__item"><span class="item-title">TITLE</span>(<span class="detail mono">WHAT</span>)</div>
+# <button class="btn btn--sm btn--ghost btn--icon" aria-label=EDIT>#i-pencil</button>
+# <button class="btn btn--sm btn--ghost btn--icon" aria-label=REMOVE>#i-x</button></div>.
+def rule_row_on(-Ev: Data, +th: Look.Theme, +edit_id: U32, +remove_id: U32, +title: String, +what: String, +edit: String, +edit_msg: Ev, +remove: String, +remove_msg: Ev) -> View.Node<Ev>:
+  el(Ev, "div", "outline__row", LC.outline_row(), [Kit.relay(Ev, [View.width{View.fill{1}}], el(Ev, "div", "outline__item", LC.outline_item(), Kit.says_on(Ev, th, "span", "item-title", title) <> opt(View.Node<Ev>, Bool.not(String.is_empty(what)), View.el{"span", [Web.attr{"class", "detail mono"}], LC.with_ink([View.face{Face.mono{}}, View.wrapping{View.pre_wrap{}}], Look.role(th, "detail")), [View.text{what}]}, []))),
+    mk(Ev, edit_id, Kit.icon_button_on(Ev, th, [Ui.btn_sm{}, Ui.btn_ghost{}, Ui.btn_icon{}], edit, "pencil", edit_msg)),
+    mk(Ev, remove_id, Kit.icon_button_on(Ev, th, [Ui.btn_sm{}, Ui.btn_ghost{}, Ui.btn_icon{}], remove, "x", remove_msg))])
+
+# A rule being edited: its row becomes <div class="outline__item">(the field)<div class="turn__actions">
+# (the buttons)</div></div>.
+def rule_edit_on(-Ev: Data, +th: Look.Theme, +field: View.Node<Ev>, +buttons: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  el(Ev, "div", "outline__item", LC.outline_item(), [field, el(Ev, "div", "turn__actions", LC.actions(), buttons)])

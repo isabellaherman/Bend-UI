@@ -476,6 +476,14 @@ def ask(+th: Look.Theme, +fs: Text.Fbox) -> View.Look:
     [View.bg{col(th, Look.c_surface{})}, View.border{T.border_width(), col(th, Look.c_accent{})}, View.radius{chat_box_radius()}, View.ring{T.focus_halo(), col(th, Look.c_accent_soft{}), 0}],
     [View.size{T.text_lg()}, View.line{Look.leading(T.leading_body())}], [])
 
+# A question that no longer waits (a closed card): the same box with the plain border and no accent
+# halo, so it does not look like one that waits.
+def ask_quiet(+th: Look.Theme, +fs: Text.Fbox) -> View.Look:
+  +p = (T.space_3() + T.border_width() : U32)
+  View.look([View.pad_all{p}, View.width{View.fill{1}}, View.max_w{measure(fs)}, View.max_h{(T.composer_max() * 3 : U32)}, View.self{View.center{}}, View.align{View.stretch{}}],
+    [View.bg{col(th, Look.c_surface{})}, View.border{T.border_width(), col(th, Look.c_border{})}, View.radius{chat_box_radius()}],
+    [View.size{T.text_lg()}, View.line{Look.leading(T.leading_body())}], [])
+
 # `.ask__title`: medium, the text color, long words broken anywhere.
 def ask_title(+th: Look.Theme) -> View.Look:
   View.look([block()], [], [View.face{Face.medium()}, View.color{col(th, Look.c_text{})}, View.wrapping{View.break_any{}}], [])

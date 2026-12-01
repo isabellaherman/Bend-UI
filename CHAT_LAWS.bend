@@ -496,3 +496,45 @@ law h4_margins:
 # LAW: a list's markers and the conversation's spacers take no focus: no id is focusable in them.
 law markers_take_no_focus:
   {Layout.out.focus(Ev, Layout.layout(~U32, ~Ev, ~no_part, 0, host(K.list(Ev, False{}, [[plain("a")], [plain("b")]])), View.pen0(), Layout.env0(Face.law_fonts(), 600, 400), Layout.cache0(Ev))) == [] : List<&2, U32>}
+
+# ---------- Custom rules: adding and editing; a closed question ----------
+
+def rule_field() -> View.Node<Ev>:
+  K.rule_input_on(Ev, Look.light{}, "rule", "", "Describe one action", "When UniiBot wants to:", typing{""}, go{})
+
+def rule_field_html() -> Web.HTML<Ev>:
+  Ui.input_with(Ev, [Ui.input_sm{}], "", [at("id", "rule"), at("value", ""), at("placeholder", "Describe one action"), at("aria-label", "When UniiBot wants to:"), Web.on{Web.input{typing{""}}}, Web.on{Web.key_down{go{}}}])
+
+# LAW: a rule's field is a small input with its id, value, hint and name, sending typing and its keys.
+law rule_input_markup:
+  {draw(rule_field()) == rule_field_html() : Web.HTML<Ev>}
+
+# LAW: the add-a-rule form: the field, "It should:" over a segmented of that name, the button at the end.
+law rule_form_markup:
+  {draw(K.rule_form_on(Ev, Look.light{}, rule_field(), "It should:", [Kit.choice(Ev, "Allow automatically", True{}, go{}), Kit.choice(Ev, "Ask first", False{}, more{})], K.ask_button(Ev, True{}, "Add Rule", go{})))
+    == dv("outline__item", [rule_field_html(), node("div", [at("class", "field")], [Ui.field_label(Ev, "It should:"), Ui.segmented(Ev, [], "It should:", [Ui.choice(Ev, "Allow automatically", True{}, go{}), Ui.choice(Ev, "Ask first", False{}, more{})])]),
+      dv("turn__actions", [Ui.button_with(Ev, [Ui.btn_sm{}, Ui.btn_primary{}], "", [at("type", "button"), Web.on{Web.click{go{}}}], [txt("Add Rule")])])]) : Web.HTML<Ev>}
+
+# LAW: a rule's row: its title and command, then the edit and delete icon buttons with their names.
+law rule_row_markup:
+  {draw(K.rule_row_on(Ev, Look.light{}, 2, 4, "Run a command", "ls", "Edit", go{}, "Remove", more{}))
+    == dv("outline__row", [dv("outline__item", [sp("item-title", "Run a command"), sp("detail mono", "ls")]), Ui.icon_button(Ev, [Ui.btn_sm{}, Ui.btn_ghost{}, Ui.btn_icon{}], "Edit", "pencil", go{}), Ui.icon_button(Ev, [Ui.btn_sm{}, Ui.btn_ghost{}, Ui.btn_icon{}], "Remove", "x", more{})]) : Web.HTML<Ev>}
+
+# LAW: a rule being edited: the field, then its buttons.
+law rule_edit_markup:
+  {draw(K.rule_edit_on(Ev, Look.light{}, rule_field(), [K.ask_button(Ev, False{}, "Cancel", more{}), K.ask_button(Ev, True{}, "Save Rule", go{})]))
+    == dv("outline__item", [rule_field_html(), dv("turn__actions", [Ui.button_with(Ev, [Ui.btn_sm{}, Ui.btn_bordered{}], "", [at("type", "button"), Web.on{Web.click{more{}}}], [txt("Cancel")]), Ui.button_with(Ev, [Ui.btn_sm{}, Ui.btn_primary{}], "", [at("type", "button"), Web.on{Web.click{go{}}}], [txt("Save Rule")])])]) : Web.HTML<Ev>}
+
+# LAW: a question that no longer waits (a closed card): the class `ask ask--closed` and the plain dot.
+law ask_plain_dot:
+  {draw(K.ask_with_on(Ev, Look.light{}, fs(), 6, False{}, "Run", [], [])) == node("div", [at("class", "ask ask--closed")], [dv("turn__row", [dv("turn__mark", [Ui.dot(Ev, [])]), dv("turn__main", [sp("ask__title", "Run"), dv("turn__actions", [])])])]) : Web.HTML<Ev>}
+
+# LAW: a closed question's line: its label, set apart, then the sentence.
+law closed_line_markup:
+  {draw(K.closed_line_on(Ev, Look.light{}, "Expired", "Unii didn't do this.")) == dv("turn__line", [sp("item-title", "Expired"), sp("turn__note", "Unii didn't do this.")]) : Web.HTML<Ev>}
+
+# LAW: a rule of several lines is edited in a textarea of that many rows.
+law rule_text_markup:
+  {draw(K.rule_text_on(Ev, Look.light{}, "rule-edit", "a\nb", "Edit", 2, typing{""}, go{}))
+    == node("textarea", [at("class", "input input--sm"), at("id", "rule-edit"), at("rows", "2"), at("aria-label", "Edit"), Web.prop{"value", "a\nb"}, Web.on{Web.input{typing{""}}}, Web.on{Web.key_down{go{}}}], []) : Web.HTML<Ev>}
+
