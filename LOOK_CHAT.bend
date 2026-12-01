@@ -693,6 +693,11 @@ def card_lines() -> U32:
 def rows_chunk() -> View.Look:
   View.look([View.gap{T.msg_gap()}, View.pad{T.msg_gap(), 0, 0, 0}, block(), View.align{View.end{}}], [], [], [])
 
+# Rows inside a row of the conversation (an open block's, with no bar): msg_gap apart, no room above
+# (the row that holds them brings it).
+def rows_col() -> View.Look:
+  View.look([View.gap{T.msg_gap()}, block(), View.align{View.end{}}], [], [], [])
+
 # A row of the conversation that is not a chunk (a stream row, a long reply's group): msg_gap above it
 # (the conversation's column has no gap of its own: each row brings its room, so a long reply's groups
 # can follow each other with the room their blocks keep inside one reply), or `top`; its row placed as
