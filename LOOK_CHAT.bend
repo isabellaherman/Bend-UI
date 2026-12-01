@@ -739,3 +739,7 @@ def switch_track(+th: Look.Theme, +on: Bool) -> View.Look:
 def switch_knob(+th: Look.Theme, +on: Bool) -> View.Look:
   View.look([View.width{View.fix{(switch_h() - 2 * switch_pad() : U32)}}, View.height{View.fix{(switch_h() - 2 * switch_pad() : U32)}}],
     [View.bg{pick(U32, on, col(th, Look.c_accent_fg{}), col(th, Look.c_surface{}))}, View.radius{T.radius_full()}], [], [])
+
+# A run's instruction, opened under its line, starts under the line's text (past the chevron's mark).
+def run_indent() -> U32:
+  (T.icon_sm() + T.space_2() : U32)

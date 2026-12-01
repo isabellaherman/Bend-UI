@@ -1123,10 +1123,12 @@ def switch_on(-Ev: Data, +th: Look.Theme, +id: U32, +label: String, +on: Bool, +
 # A routine in the Details' list: <div class="outline__row"><button class="btn btn--plain routine"
 # type="button"><span class="item-title">NAME</span><span class="detail">WORDS</span></button>
 # (the switch)</div>. The name and "when it runs, or Paused" open the routine (`open_msg`, marked
-# `open_id`, taking the row's room); the switch pauses or resumes it (`switch_msg`, marked `switch_id`).
+# `open_id`, taking the row's room and as tall as its words: a long name or a schedule of two lines
+# wraps and the row grows, its focus ring around all of it); the switch pauses or resumes it
+# (`switch_msg`, marked `switch_id`).
 def routine_row_on(-Ev: Data, +th: Look.Theme, +open_id: U32, +switch_id: U32, +name: String, +words: String, +on: Bool, +switch_label: String, +open_msg: Ev, +switch_msg: Ev) -> View.Node<Ev>:
   el(Ev, "div", "outline__row", LC.outline_row(), [
-    mk(Ev, open_id, Kit.relay(Ev, [View.width{View.fill{1}}, View.dir{View.col{}}, View.align{View.start{}}, View.gap{T.space_hairline()}],
+    mk(Ev, open_id, Kit.relay(Ev, [View.width{View.fill{1}}, View.height{View.hug{}}, View.min_w{0}, View.dir{View.col{}}, View.align{View.start{}}, View.gap{T.space_hairline()}, View.pad{T.space_1(), T.space_2(), T.space_1(), T.space_2()}],
       Kit.button_with_on(Ev, th, [Ui.btn_plain{}], "routine", [Web.attr{"type", "button"}, Web.on{Web.click{open_msg}}], [Kit.says_on(Ev, th, "span", "item-title", name), Kit.says_on(Ev, th, "span", "detail", words)]))),
     switch_on(Ev, th, switch_id, switch_label, on, switch_msg)])
 
