@@ -1052,10 +1052,11 @@ def rule_input_on(-Ev: Data, +th: Look.Theme, +id: String, +value: String, +hint
   Kit.input_with_on(Ev, th, [Ui.input_sm{}], "", [Web.attr{"id", id}, Web.attr{"value", value}, Web.attr{"placeholder", hint}, Web.attr{"aria-label", name}, Web.on{Web.input{typing}}, Web.on{Web.key_down{keyed}}])
 
 # The same field holding a rule of several lines: <textarea class="input input--sm" id=ID rows=LINES …>
-# showing `lines` lines (a rule a card made may hold a command of several lines).
+# showing `lines` lines (a rule a card made may hold a command of several lines): natively as tall as
+# its lines (not the one-line control's fixed height), its first line at the top.
 def rule_text_on(-Ev: Data, +th: Look.Theme, +id: String, +value: String, +name: String, +lines: U32, +typing: Ev, +keyed: Ev) -> View.Node<Ev>:
   View.field{"textarea", [Web.attr{"class", "input input--sm"}, Web.attr{"id", id}, Web.attr{"rows", U32.show(lines)}, Web.attr{"aria-label", name}, Web.prop{"value", value}, Web.on{Web.input{typing}}, Web.on{Web.key_down{keyed}}],
-    Look.input(th, [Ui.input_sm{}], False{}), Kit.id_of(id), value, "", lines}
+    Look.with_lay([View.height{View.hug{}}, View.pad{T.space_1(), (T.space_2() + T.border_width() : U32), T.space_1(), (T.space_2() + T.border_width() : U32)}], Look.input(th, [Ui.input_sm{}], False{})), Kit.id_of(id), value, "", lines}
 
 # A choice that shows the focus ring (`.btn:focus-visible`'s outline) when it has the focus: the kit's
 # segmented choices show none natively.
@@ -1092,7 +1093,19 @@ def rule_row_on(-Ev: Data, +th: Look.Theme, +edit_id: U32, +remove_id: U32, +tit
     mk(Ev, edit_id, Kit.icon_button_on(Ev, th, [Ui.btn_sm{}, Ui.btn_ghost{}, Ui.btn_icon{}], edit, "pencil", edit_msg)),
     mk(Ev, remove_id, Kit.icon_button_on(Ev, th, [Ui.btn_sm{}, Ui.btn_ghost{}, Ui.btn_icon{}], remove, "x", remove_msg))])
 
-# A rule being edited: its row becomes <div class="outline__item">(the field)<div class="turn__actions">
-# (the buttons)</div></div>.
+# A field (or an element) that takes the rest of its row (Kit.relay leaves a field as it is).
+def filled(-Ev: Data, +n: View.Node<Ev>) -> View.Node<Ev>:
+  match n:
+    case View.field{t, a, lk, i, v, h, l}:
+      View.field{t, a, Look.with_lay([View.width{View.fill{1}}], lk), i, v, h, l}
+    case View.mark{i, k}:
+      View.mark{i, filled(Ev, k)}
+    case other:
+      Kit.relay(Ev, [View.width{View.fill{1}}], other)
+
+# A rule being edited: its row becomes <div class="outline__row">(the field)<div class="turn__actions">
+# (the buttons)</div></div>: the field takes the row's room and the buttons sit at its right, on the
+# field's first line, so the stage's reveal of the focused field (the least scroll that shows it) shows
+# the buttons with it.
 def rule_edit_on(-Ev: Data, +th: Look.Theme, +field: View.Node<Ev>, +buttons: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
-  el(Ev, "div", "outline__item", LC.outline_item(), [field, el(Ev, "div", "turn__actions", LC.actions(), buttons)])
+  el(Ev, "div", "outline__row", LC.outline_row(), [filled(Ev, field), Kit.relay(Ev, [View.width{View.hug{}}], el(Ev, "div", "turn__actions", LC.actions(), buttons))])

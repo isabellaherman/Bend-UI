@@ -520,10 +520,10 @@ law rule_row_markup:
   {draw(K.rule_row_on(Ev, Look.light{}, 2, 4, "Run a command", "ls", "Edit", go{}, "Remove", more{}))
     == dv("outline__row", [dv("outline__item", [sp("item-title", "Run a command"), sp("detail mono", "ls")]), Ui.icon_button(Ev, [Ui.btn_sm{}, Ui.btn_ghost{}, Ui.btn_icon{}], "Edit", "pencil", go{}), Ui.icon_button(Ev, [Ui.btn_sm{}, Ui.btn_ghost{}, Ui.btn_icon{}], "Remove", "x", more{})]) : Web.HTML<Ev>}
 
-# LAW: a rule being edited: the field, then its buttons.
+# LAW: a rule being edited: one row, the field, then its buttons at its right.
 law rule_edit_markup:
   {draw(K.rule_edit_on(Ev, Look.light{}, rule_field(), [K.ask_button(Ev, False{}, "Cancel", more{}), K.ask_button(Ev, True{}, "Save Rule", go{})]))
-    == dv("outline__item", [rule_field_html(), dv("turn__actions", [Ui.button_with(Ev, [Ui.btn_sm{}, Ui.btn_bordered{}], "", [at("type", "button"), Web.on{Web.click{more{}}}], [txt("Cancel")]), Ui.button_with(Ev, [Ui.btn_sm{}, Ui.btn_primary{}], "", [at("type", "button"), Web.on{Web.click{go{}}}], [txt("Save Rule")])])]) : Web.HTML<Ev>}
+    == dv("outline__row", [rule_field_html(), dv("turn__actions", [Ui.button_with(Ev, [Ui.btn_sm{}, Ui.btn_bordered{}], "", [at("type", "button"), Web.on{Web.click{more{}}}], [txt("Cancel")]), Ui.button_with(Ev, [Ui.btn_sm{}, Ui.btn_primary{}], "", [at("type", "button"), Web.on{Web.click{go{}}}], [txt("Save Rule")])])]) : Web.HTML<Ev>}
 
 # LAW: a question that no longer waits (a closed card): the class `ask ask--closed` and the plain dot.
 law ask_plain_dot:
@@ -538,3 +538,10 @@ law rule_text_markup:
   {draw(K.rule_text_on(Ev, Look.light{}, "rule-edit", "a\nb", "Edit", 2, typing{""}, go{}))
     == node("textarea", [at("class", "input input--sm"), at("id", "rule-edit"), at("rows", "2"), at("aria-label", "Edit"), Web.prop{"value", "a\nb"}, Web.on{Web.input{typing{""}}}, Web.on{Web.key_down{go{}}}], []) : Web.HTML<Ev>}
 
+
+def h_of.ld(+n: View.Node<Ev>) -> U32:
+  h_of(find(host(n), 7))
+
+# LAW: a rule's field of three lines is taller than one of one line (it grows with its lines).
+law rule_text_grows:
+  {(h_of.ld(Kit.mark(Ev, 7, K.rule_text_on(Ev, Look.light{}, "e", "a\nb\nc", "Edit", 3, typing{""}, go{}))) > h_of.ld(Kit.mark(Ev, 7, K.rule_input_on(Ev, Look.light{}, "e", "a", "", "Edit", typing{""}, go{}))) : U32) == True{} : Bool}
