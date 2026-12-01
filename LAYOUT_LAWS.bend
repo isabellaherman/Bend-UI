@@ -62,7 +62,7 @@ def F() -> Face.Fonts:
   Face.law_fonts()
 
 def env.full(+hover: U32, +focus: U32, +caret: U32, +shift: U32, +scrolls: IMap.IMap<&2, Layout.Scrolled>, +exact: Bool) -> Layout.Env:
-  Layout.Env{Text.fbox{F()}, hover, 0, focus, caret, caret, False{}, shift, 0, scrolls, 400, 300, Layout.colors.light(), exact, True{}}
+  Layout.env.of(Text.fbox{F()}, hover, 0, focus, caret, caret, False{}, shift, 0, scrolls, 400, 300, Layout.colors.light(), exact, True{})
 
 def env.with(+hover: U32, +scrolls: IMap.IMap<&2, Layout.Scrolled>) -> Layout.Env:
   env.full(hover, 0, 0, 0, scrolls, False{})
@@ -371,7 +371,7 @@ law a_layer_on_a_scrolled_out_mark_is_not_drawn:
 
 # LAW: a field's hint is set in the hint color the caller gives (here 123, a dark theme's, say).
 law hint_color_comes_from_the_caller:
-  {first_ink(Layout.laid.items(Ev, Layout.out.laid(Ev, run(View.field{"input", [], View.look([View.width{View.fix{100}}, View.height{View.fix{30}}], [], [], []), 3, "", "HINT", 1}, Layout.Env{Text.fbox{F()}, 0, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 400, 300, Layout.Colors{0, 123, 0, 64}, False{}, False{}}, Layout.cache0(Ev))))) == 123 : U32}
+  {first_ink(Layout.laid.items(Ev, Layout.out.laid(Ev, run(View.field{"input", [], View.look([View.width{View.fix{100}}, View.height{View.fix{30}}], [], [], []), 3, "", "HINT", 1}, Layout.env.of(Text.fbox{F()}, 0, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 400, 300, Layout.Colors{0, 123, 0, 64}, False{}, False{}), Layout.cache0(Ev))))) == 123 : U32}
 
 # LAW: a column child with a fill width, or a hug width that stretches, takes the column's content
 # width; a column that hugs is as wide as its widest child, so they take that (60).
@@ -522,7 +522,7 @@ law reach_of_a_look:
 # ---------- The ground, chips, reach with the fonts ----------
 
 def env.dark() -> Layout.Env:
-  Layout.Env{Text.fbox{Face.on_dark(F())}, 0, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 400, 300, Layout.colors.light(), False{}, True{}}
+  Layout.env.of(Text.fbox{Face.on_dark(F())}, 0, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 400, 300, Layout.colors.light(), False{}, True{})
 
 # LAW: the ground is part of what an entry was placed with: a part laid with the fonts on a light
 # ground, then with the same fonts on a dark one (the cache carried), is placed again.
@@ -692,3 +692,61 @@ def ring.laid() -> Layout.Laid<Ev>:
 # 3 px of its ring do (1 px off, 2 px wide: from y 47), and `ink` says so.
 law ink_of_a_ring_just_outside_its_clip:
   {(abs.l(Layout.find(Ev, ring.laid(), 41)), rect.l(Layout.ink(Ev, ring.laid(), 41))) == ([], [0, 47, 100, 3]) : List<&2, U32> & List<&2, U32>}
+
+# ---------- Scale: layout in points, paint in pixels ----------
+
+def at.s(+s: U32, +n: View.Node<Ev>) -> Layout.Laid<Ev>:
+  Layout.out.laid(Ev, run(n, Layout.env.scaled(env(), s), Layout.cache0(Ev)))
+
+# A tree without text: a filled box with a 1 px border, radius 4 and a focus ring, holding a clipped
+# box and an icon, and a scroll scrolled by 5.
+def boxes() -> View.Node<Ev>:
+  View.el{"div", [], View.look([View.width{View.fix{120}}, View.height{View.fix{60}}, View.pad_all{3}, View.gap{4}], [View.bg{7}, View.border{1, 8}, View.radius{4}, View.ring{2, 9, 1}], [], []),
+    [View.el{"c", [], View.look([View.width{View.fix{40}}, View.height{View.fix{20}}], [View.bg{3}, View.clip{}, View.radius{6}], [], []), [fixed(60, 30)]},
+     View.icon{[], View.look([View.width{View.fix{16}}, View.height{View.fix{16}}], [], [], []), "check"},
+     View.scroll{"div", [], View.look([View.width{View.fix{50}}, View.height{View.fix{10}}], [View.bg{4}], [], []), 6, View.vertical{}, False{}, [View.el{"r", [], View.look([View.width{View.fix{50}}, View.height{View.fix{30}}], [View.bg{5}], [], []), []}]}]}
+
+# LAW: at scale 2 every painted item is the scale-1 one with its geometry doubled (rectangles, radii,
+# ring widths, clips, offsets, icon strokes).
+law scale_two_doubles_every_item:
+  {Layout.laid.items(Ev, at.s(2, boxes())) == Layout.items.scale(Layout.laid.items(Ev, at.s(1, boxes())), 2) : List<&2, Paint.Item>}
+
+# LAW: the painted size is doubled.
+law scale_two_doubles_the_painted_size:
+  {(wh(at.s(2, boxes())), wh(at.s(1, boxes()))) == ((240, 120), (120, 60)) : (U32 & U32) & (U32 & U32)}
+
+# LAW: spots are in points: the same at scale 1 and 2.
+law scale_keeps_the_spots:
+  {Layout.laid.spots(Ev, at.s(2, bx(41, 30, 20, [View.text{"AB"}]))) == Layout.laid.spots(Ev, at.s(1, bx(41, 30, 20, [View.text{"AB"}]))) : List<&2, Layout.Spot<Ev>>}
+
+# LAW: what is under a point and `ink` are in points (pixels to repaint: ink times the scale).
+law scale_keeps_hits_and_ink_in_points:
+  {(labels(Layout.at_point(Ev, at.s(2, bx(41, 30, 20, [])), 5, 5)), rect.l(Layout.ink(Ev, at.s(2, bx(41, 30, 20, [])), 41))) == (["hit #41 click", "div", "mark #41"], [0, 0, 30, 20]) : List<&2, String> & List<&2, U32>}
+
+def cat.items(+a: List<&2, Paint.Item>, +b: List<&2, Paint.Item>) -> List<&2, Paint.Item>:
+  match a:
+    case Nil{}:
+      b
+    case _:
+      a
+
+def glyphs.first(items: List<&2, Paint.Item>) -> List<&2, Paint.Item>:
+  match items:
+    case Nil{}:
+      Nil{}
+    case Con{Paint.Glyphs{c, a, ms}, rest}:
+      [Paint.Glyphs{c, a, ms}]
+    case Con{Paint.Offset{x, y, inner}, rest}:
+      cat.items(glyphs.first(inner), glyphs.first(rest))
+    case Con{i, rest}:
+      glyphs.first(rest)
+
+def run.items(r: Glyph.Cache & List<&2, Paint.Item>) -> List<&2, Paint.Item>:
+  match r:
+    case (c, its):
+      its
+
+# LAW: at scale 2 a text is drawn by `Face.run` at twice its size (26 px) with its pen at twice its
+# place (the baseline 12 * 2): real glyphs, not stretched ones.
+law scale_two_draws_text_at_twice_the_size:
+  {glyphs.first(Layout.laid.items(Ev, at.s(2, View.text{"AB"}))) == run.items(Face.run(F(), Face.cache0(), Face.regular(), 26, Layout.pen.color(View.pen0()), 255, 0, 24, "AB", Nil{})) : List<&2, Paint.Item>}

@@ -448,10 +448,10 @@ def lay_in(+e: Layout.Env, +n: View.Node<Ev>) -> Layout.Laid<Ev>:
   Layout.out.laid(Ev, Layout.layout(~U32, ~Ev, ~no_part, 0, n, View.pen0(), e, Layout.cache0(Ev)))
 
 def hover_env(+id: U32) -> Layout.Env:
-  Layout.Env{Text.fbox{F()}, id, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 600, 400, Layout.colors.light(), False{}, False{}}
+  Layout.env.of(Text.fbox{F()}, id, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 600, 400, Layout.colors.light(), False{}, False{})
 
 def focus_env(+id: U32) -> Layout.Env:
-  Layout.Env{Text.fbox{F()}, 0, 0, id, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 600, 400, Layout.colors.light(), False{}, False{}}
+  Layout.env.of(Text.fbox{F()}, 0, 0, id, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 600, 400, Layout.colors.light(), False{}, False{})
 
 # The colors of the fills and rings painted, in order, through offsets and clips.
 def fills(items: List<&2, Paint.Item>) -> List<&2, U32>:
@@ -480,7 +480,7 @@ law disclosure_summary_hover_and_focus:
 # ---------- 8. Item 5: an unchecked radio draws no check and keeps its room ----------
 
 def traced(+n: View.Node<Ev>) -> String:
-  Layout.dump(Ev, Layout.out.laid(Ev, Layout.layout(~U32, ~Ev, ~no_part, 0, n, View.pen0(), Layout.Env{Text.fbox{F()}, 0, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 600, 400, Layout.colors.light(), False{}, True{}}, Layout.cache0(Ev))))
+  Layout.dump(Ev, Layout.out.laid(Ev, Layout.layout(~U32, ~Ev, ~no_part, 0, n, View.pen0(), Layout.env.of(Text.fbox{F()}, 0, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Layout.Scrolled), 600, 400, Layout.colors.light(), False{}, True{}), Layout.cache0(Ev))))
 
 def radio(+on: Bool) -> View.Node<Ev>:
   Kit.menu_radio(Ev, "text", "Body", on, go{})

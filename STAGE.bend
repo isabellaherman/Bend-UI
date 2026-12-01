@@ -593,7 +593,7 @@ def scrolled(-Ev: Data, +s: Stage<Ev>, +id: U32) -> Layout.Scrolled:
 def env(-Ev: Data, +s: Stage<Ev>, +ff: Face.Fonts, +w: U32, +h: U32, +colors: Layout.Colors) -> Layout.Env:
   +d = s.fd(Ev, s)
   +fl = foc.field(s.foc(Ev, s))
-  Layout.Env{Text.fbox{ff}, hover(Ev, s), press(Ev, s), shown(Ev, s), pick(U32, fl, fd.caret(d), 0), pick(U32, fl, fd.anchor(d), 0), fl && fd.back(d), pick(U32, fl, fd.sx(d), 0), pick(U32, fl, fd.sy(d), 0), s.scrolls(Ev, s), w, h, colors, False{}, False{}}
+  Layout.env.of(Text.fbox{ff}, hover(Ev, s), press(Ev, s), shown(Ev, s), pick(U32, fl, fd.caret(d), 0), pick(U32, fl, fd.anchor(d), 0), fl && fd.back(d), pick(U32, fl, fd.sx(d), 0), pick(U32, fl, fd.sy(d), 0), s.scrolls(Ev, s), w, h, colors, False{}, False{})
 
 # ---------- Spots ----------
 

@@ -74,3 +74,8 @@ def L.ancestry_and_ink_after_reuse(): {==}
 def L.ink_of_text_that_overflows_its_box(): {==}
 def L.locate_a_field_scrolled_out_of_view(): {==}
 def L.ink_of_a_ring_just_outside_its_clip(): {==}
+def L.scale_two_doubles_every_item(): {==}
+def L.scale_two_doubles_the_painted_size(): {==}
+def L.scale_keeps_the_spots(): {==}
+def L.scale_keeps_hits_and_ink_in_points(): {==}
+def L.scale_two_draws_text_at_twice_the_size(): {==}

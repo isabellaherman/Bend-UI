@@ -12,6 +12,29 @@
 #   Layout.out.focus(Ev, out)     the focusable ids in tab order (below)
 #   Layout.out.again(Ev, out)     True when a virtual scroll hit its pass bound: call again
 #
+# ---------- Scale: layout in points, paint in pixels ----------
+#
+# `env.scale(e)` (1 unless `env.scaled(e, s)` sets it) is how many pixels a point is (2 on a Retina
+# display). Everything is laid out in points: measuring, line breaking, sizes, spots, `at_point`,
+# `find`, `locate`, `above`, `chain`, the focus order, scroll offsets and `ScrollOut`, the caret
+# index, the parts' cache and the virtual list (its estimates too). Only what is painted is in
+# pixels: at the end of `layout`, every item's geometry is multiplied by s (fills, rings and their
+# widths, radii, borders, clips, offsets, the caret and selection, icons' strokes: an icon is drawn
+# from its paths at s, never a stretched bitmap), and `Out.laid`'s size is w·s by h·s; a 1 px border
+# is s pixels (a look cannot ask for one physical pixel). Text is drawn by `Face.run` at size × s
+# with its pen at s × its point position (x64 × s, the baseline × s): real glyphs at the pixel size.
+# - Rounding: a run is measured in points (each advance rounded to 1/64 px at the point size) and
+#   drawn at s × size (each advance rounded to 1/64 px of a pixel at that size). Advances are linear
+#   in the size, so a glyph's drawn advance differs from s × its measured one by at most 1/64 px (one
+#   rounding each); a run starts again at the place the layout gives it at every fragment (a word, a
+#   run of spaces), so the drift within a line is at most (characters in one fragment) / 64 px.
+# - The glyph cache key holds the size, so 13 px and 26 px masks never collide; a mask at s = 2 is
+#   four times the pixels, so the cache's limits (`Glyph.keeps`) hold fewer glyphs' worth of text.
+# - A chip is a fill (scaled); its box follows the span's font box in points.
+# - `ink` stays in points (rounded outward from the glyphs' pixels): the pixels to repaint are ink × s.
+# - At s = 1 nothing of this runs: the display list is the one before this existed.
+# - The scale is part of what an entry was placed with: changing it places every part again.
+
 # ---------- Fonts and the ground ----------
 #
 # `Env.fonts` holds the loaded fonts (FACE.bend's `Fonts`, read once with `Face.read`, in a
@@ -350,7 +373,7 @@ type Colors is Data:
 # - exact: a scroll of parts measures every part now (no estimated heights; see "Virtual scrolls").
 # - trace: adds a spot for every box and every line of text (for `dump` and laws; off when running).
 type Env is Data:
-  Env{fonts: Text.Fbox, hover: U32, press: U32, focus: U32, caret: U32, anchor: U32, back: Bool, shift_x: U32, shift_y: U32, scrolls: IMap.IMap<&2, Scrolled>, win_w: U32, win_h: U32, colors: Colors, exact: Bool, trace: Bool}
+  Env{fonts: Text.Fbox, hover: U32, press: U32, focus: U32, caret: U32, anchor: U32, back: Bool, shift_x: U32, shift_y: U32, scrolls: IMap.IMap<&2, Scrolled>, win_w: U32, win_h: U32, colors: Colors, exact: Bool, trace: Bool, scale: U32}
 
 # What a spot is.
 # - hit: a node with events (`Web.on` in its attributes, or a span with them): its id (0: none) and
@@ -923,81 +946,98 @@ def colors.light() -> Colors:
 # The fonts, nothing hovered, pressed or focused, no scroll moved, a window of w by h, light colors,
 # estimated heights in virtual scrolls, no trace.
 def env0(+ff: Face.Fonts, +w: U32, +h: U32) -> Env:
-  Env{Text.fbox{ff}, 0, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Scrolled), w, h, colors.light(), False{}, False{}}
+  Env{Text.fbox{ff}, 0, 0, 0, 0, 0, False{}, 0, 0, IMap.new(&2, Scrolled), w, h, colors.light(), False{}, False{}, 1}
+
+# An Env from its fields in the order they had before `scale` (scale 1): callers that set every field
+# build it with this, so a field added later does not change their code (`env.scaled` sets the scale).
+def env.of(+ff: Text.Fbox, +hover: U32, +press: U32, +focus: U32, +caret: U32, +anchor: U32, +back: Bool, +sx: U32, +sy: U32, +scrolls: IMap.IMap<&2, Scrolled>, +w: U32, +h: U32, +co: Colors, +exact: Bool, +trace: Bool) -> Env:
+  Env{ff, hover, press, focus, caret, anchor, back, sx, sy, scrolls, w, h, co, exact, trace, 1}
+
+# The display's scale: how many pixels a point is (1: one pixel per point). Layout, spots, hit tests
+# and scrolls are in points; what is painted is in pixels (see "Scale" in the header).
+def env.scale(+e: Env) -> U32:
+  match e:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
+      U32.max(sl, 1)
+
+def env.scaled(+e: Env, +s: U32) -> Env:
+  match e:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
+      Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, s}
 
 def env.fonts(+e: Env) -> Text.Fbox:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       ff
 
 def env.hover(+e: Env) -> U32:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       hv
 
 def env.press(+e: Env) -> U32:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       pr
 
 def env.focus(+e: Env) -> U32:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       fc
 
 def env.caret(+e: Env) -> U32:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       ca
 
 def env.anchor(+e: Env) -> U32:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       an
 
 def env.back(+e: Env) -> Bool:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       bk
 
 def env.shift_x(+e: Env) -> U32:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       sx
 
 def env.shift_y(+e: Env) -> U32:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       sy
 
 def env.scroll(+e: Env, +id: U32) -> Scrolled:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       IMap.at(Scrolled, scroll0(), sc, id)
 
 def env.win_w(+e: Env) -> U32:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       ww
 
 def env.win_h(+e: Env) -> U32:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       wh
 
 def env.colors(+e: Env) -> Colors:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       co
 
 def env.exact(+e: Env) -> Bool:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       ex
 
 def env.trace(+e: Env) -> Bool:
   match e:
-    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr}:
+    case Env{ff, hv, pr, fc, ca, an, bk, sx, sy, sc, ww, wh, co, ex, tr, sl}:
       tr
 
 def colors.bg(+c: Colors) -> U32:
@@ -1053,7 +1093,7 @@ def sig.go(ids: List<&2, U32>, +e: Env, acc: List<&2, U32>) -> List<&2, U32>:
 # What an entry was placed with besides its spec and colors: the trace flag, the ground the fonts are
 # marked for (a light or dark ground lifts glyph masks differently), and the state of every id in it.
 def sig(+e: Env, +ids: List<&2, U32>) -> List<&2, U32>:
-  sig.go(ids, e, [b2u(env.trace(e)), Face.ground_mode(Text.unbox(env.fonts(e)))])
+  sig.go(ids, e, [b2u(env.trace(e)), Face.ground_mode(Text.unbox(env.fonts(e))), env.scale(e)])
 
 # ---------- Pens ----------
 
@@ -1405,6 +1445,41 @@ def items.ink(items: List<&2, Paint.Item>, +dx: U32, +dy: U32) -> Rk:
       rk.union(rk.cut(items.ink(inner, dx, dy), (dx + x : U32), (dy + y : U32), w, h), items.ink(rest, dx, dy))
     case Con{i, rest}:
       items.ink(rest, dx, dy)
+
+# Signed division by s rounding down and up (a glyph's pixels to the points that hold them).
+def rk.fdiv(+a: U32, +s: U32) -> U32:
+  pick(U32, Paint.is_neg(a), Paint.neg(((Paint.neg(a) + s - 1) / s : U32)), (a / s : U32))
+
+def rk.cdiv(+a: U32, +s: U32) -> U32:
+  pick(U32, Paint.is_neg(a), Paint.neg((Paint.neg(a) / s : U32)), ((a + s - 1) / s : U32))
+
+# A glyph run's ink in points when it was drawn at scale s (its masks in pixels, from the same origin).
+def marks.ink.s(ms: List<&2, Paint.Placed>, +dx: U32, +dy: U32, +s: U32) -> Rk:
+  match ms:
+    case Nil{}:
+      Rk0{}
+    case Con{Paint.Placed{+gx, +gy, Mask.Mask{+mx, +my, +mw, +mh, ss}}, rest}:
+      +x0 = (gx + mx : U32)
+      +y0 = (gy + my : U32)
+      rk.union(rk.mk((dx + rk.fdiv(x0, s) : U32), (dy + rk.fdiv(y0, s) : U32), (dx + rk.cdiv((x0 + mw : U32), s) : U32), (dy + rk.cdiv((y0 + mh : U32), s) : U32)), marks.ink.s(rest, dx, dy, s))
+
+# `items.ink` for a leaf laid out at scale s: everything in points but its glyph runs, in pixels.
+def items.ink.s(items: List<&2, Paint.Item>, +dx: U32, +dy: U32, +s: U32) -> Rk:
+  match items:
+    case Nil{}:
+      Rk0{}
+    case Con{Paint.Fill{+x, +y, +w, +h, r, c, a}, rest}:
+      rk.union(rk.box((dx + x : U32), (dy + y : U32), w, h), items.ink.s(rest, dx, dy, s))
+    case Con{Paint.Ring{+x, +y, +w, +h, r, wd, c, a}, rest}:
+      rk.union(rk.box((dx + x : U32), (dy + y : U32), w, h), items.ink.s(rest, dx, dy, s))
+    case Con{Paint.Glyphs{c, a, ms}, rest}:
+      rk.union(marks.ink.s(ms, dx, dy, s), items.ink.s(rest, dx, dy, s))
+    case Con{Paint.Offset{+x, +y, inner}, rest}:
+      rk.union(items.ink.s(inner, (dx + x : U32), (dy + y : U32), s), items.ink.s(rest, dx, dy, s))
+    case Con{Paint.Clip{+x, +y, +w, +h, r, inner}, rest}:
+      rk.union(rk.cut(items.ink.s(inner, dx, dy, s), (dx + x : U32), (dy + y : U32), w, h), items.ink.s(rest, dx, dy, s))
+    case Con{i, rest}:
+      items.ink.s(rest, dx, dy, s)
 
 def nshift(-Ev: Data, +x: U32, +y: U32, +ns: List<&2, Nd<Ev>>, +rest: List<&2, Nd<Ev>>) -> List<&2, Nd<Ev>>:
   pick(List<&2, Nd<Ev>>, is_nil(Nd<Ev>, ns), rest, NShift{x, y, ns} <> rest)
@@ -2911,7 +2986,7 @@ def span.on(-Ev: Data, +s: SpanAt<Ev>) -> List<&2, Web.DomEvent<Ev>>:
 # How a paragraph's fragments are painted: tag 0 in `col`, span k in its own color edit over it, all
 # at the alpha of the box the text is in (`op`), with the fonts.
 type Tint<-Ev: Data> is Data:
-  Tint{spans: IMap.IMap<&2, SpanAt<Ev>>, col: U32, op: U32, ff: Text.Fbox}
+  Tint{spans: IMap.IMap<&2, SpanAt<Ev>>, col: U32, op: U32, ff: Text.Fbox, s: U32}
 
 def tint.by(-Ev: Data, +plain: Bool, +ss: IMap.IMap<&2, SpanAt<Ev>>, +tag: U32, +c: U32) -> U32:
   match plain:
@@ -2922,17 +2997,22 @@ def tint.by(-Ev: Data, +plain: Bool, +ss: IMap.IMap<&2, SpanAt<Ev>>, +tag: U32, 
 
 def tint.col(-Ev: Data, +t: Tint<Ev>, +tag: U32) -> U32:
   match t:
-    case Tint{ss, c, o, ff}:
+    case Tint{ss, c, o, ff, sl}:
       tint.by(Ev, U32.is_eq(tag, 0), ss, tag, c)
 
 def tint.op(-Ev: Data, +t: Tint<Ev>) -> U32:
   match t:
-    case Tint{ss, c, o, ff}:
+    case Tint{ss, c, o, ff, sl}:
       o
+
+def tint.s(-Ev: Data, +t: Tint<Ev>) -> U32:
+  match t:
+    case Tint{ss, c, o, ff, sl}:
+      sl
 
 def tint.ff(-Ev: Data, +t: Tint<Ev>) -> Text.Fbox:
   match t:
-    case Tint{ss, c, o, ff}:
+    case Tint{ss, c, o, ff, sl}:
       ff
 
 def frag.item(+b: Bool, +ff: Text.Fbox, +face: Face.Face, +size: U32, +col: U32, +alpha: U32, +x64: U32, +by: U32, +text: String, r: GI) -> GI:
@@ -2947,7 +3027,8 @@ def frags.items(-Ev: Data, fs: List<&2, Text.Frag>, +t: Tint<Ev>, +x64: U32, +by
     case Nil{}:
       r
     case Con{Text.Frag{Text.Style{+tag, +face, +size}, fa, n, +text, +fx, fw}, rest}:
-      frag.item(blank(text), tint.ff(Ev, t), face, size, tint.col(Ev, t, tag), tint.op(Ev, t), (x64 + fx : U32), by, text, frags.items(Ev, rest, t, x64, by, r))
+      +k = tint.s(Ev, t)
+      frag.item(blank(text), tint.ff(Ev, t), face, (size * k : U32), tint.col(Ev, t, tag), tint.op(Ev, t), ((x64 + fx) * k : U32), (by * k : U32), text, frags.items(Ev, rest, t, x64, by, r))
 
 # A paragraph's runs: line by line from (x0, y), each line placed by `al` in `room` (at the start
 # when it overflows), its baseline `base` below its top; in front of the items of `r`.
@@ -2981,13 +3062,13 @@ def lg.gc(-Ev: Data, +l: LG<Ev>) -> Glyph.Cache:
     case LG{d, c}:
       c
 
-def text.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +me: Text.Meas, +p: View.Pen, +w: U32, +ex: Bool, +hh: Bool, +h: U32, +col: U32, +op: U32, +tr: Bool) -> LG<Ev>:
+def text.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +me: Text.Meas, +p: View.Pen, +w: U32, +ex: Bool, +hh: Bool, +h: U32, +col: U32, +op: U32, +tr: Bool, +sc: U32) -> LG<Ev>:
   +bw = pick(U32, ex, w, U32.min(Text.max_px(me), w))
   +lh = pen.line(p)
   +pa = Text.lines(me, bw, lh)
   +bh = pick(U32, hh, h, para.h(pa))
-  +gi = para.items(Ev, para.lines(pa), Tint{IMap.new(&2, SpanAt<Ev>), col, op, ff}, bw, pen.align(p), 0, 0, lh, baseline(ff, pen.face(p), pen.size(p), lh), GI{Nil{}, gc})
-  LG{Laid{bw, bh, gi.items(gi), pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), bw, pen.align(p), 0, 0, lh, [Box{0, 0, bw, bh, node{"text"}}]), Nil{}), Nil{}, Nil{}, items.ink(gi.items(gi), 0, 0), Nil{}}, gi.gc(gi)}
+  +gi = para.items(Ev, para.lines(pa), Tint{IMap.new(&2, SpanAt<Ev>), col, op, ff, sc}, bw, pen.align(p), 0, 0, lh, baseline(ff, pen.face(p), pen.size(p), lh), GI{Nil{}, gc})
+  LG{Laid{bw, bh, gi.items(gi), pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), bw, pen.align(p), 0, 0, lh, [Box{0, 0, bw, bh, node{"text"}}]), Nil{}), Nil{}, Nil{}, items.ink.s(gi.items(gi), 0, 0, sc), Nil{}}, gi.gc(gi)}
 
 # ---------- Flow ----------
 
@@ -3062,7 +3143,7 @@ def flow.hits(-Ev: Data, ls: List<&2, Text.Line>, +ss: IMap.IMap<&2, SpanAt<Ev>>
       flow.hits(Ev, rest, ss, room, al, x0, (y + lh : U32), lh, hits.line(Ev, segs.go(line.fs(l), 0, 0, 0, Face.regular(), 0, False{}, Nil{}), ss, lx, y, lh, acc))
 
 # A disabled flow has no hit spot, its links included.
-def flow.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +tag: String, +id: U32, +on: List<&2, Web.DomEvent<Ev>>, +off: Bool, +lk: View.Look, +p: View.Pen, +me: Text.Meas, +ss: IMap.IMap<&2, SpanAt<Ev>>, +g: Geo, +sk: View.Skin, +col: U32, +tr: Bool) -> LG<Ev>:
+def flow.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +tag: String, +id: U32, +on: List<&2, Web.DomEvent<Ev>>, +off: Bool, +lk: View.Look, +p: View.Pen, +me: Text.Meas, +ss: IMap.IMap<&2, SpanAt<Ev>>, +g: Geo, +sk: View.Skin, +col: U32, +tr: Bool, +sc: U32) -> LG<Ev>:
   +l = look.lay(lk)
   +lh = pen.line(p)
   +pa = Text.lines(me, geo.iw(g), lh)
@@ -3072,11 +3153,11 @@ def flow.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +tag: String, +id: U32
   +al = pen.align(p)
   +dx = lay.left(l)
   +dy = lay.top(l)
-  +texts = para.items(Ev, para.lines(pa), Tint{ss, col, op, ff}, geo.iw(g), al, dx, dy, lh, baseline(ff, pen.face(p), pen.size(p), lh), GI{Nil{}, gc})
+  +texts = para.items(Ev, para.lines(pa), Tint{ss, col, op, ff, sc}, geo.iw(g), al, dx, dy, lh, baseline(ff, pen.face(p), pen.size(p), lh), GI{Nil{}, gc})
   +items = box.items(sk, bw, bh, flow.chips(Ev, ff, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, baseline(ff, pen.face(p), pen.size(p), lh), gi.items(texts)))
   +own = spot.own(Ev, on, id, off, bw, bh, spot.trace(Ev, tr, tag, bw, bh, Nil{}))
   +lines = pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), geo.iw(g), al, dx, dy, lh, own), own)
-  +ink = items.ink(items, 0, 0)
+  +ink = items.ink.s(items, 0, 0, sc)
   +links = pick(List<&2, Nd<Ev>>, off, Nil{}, hits.nodes(Ev, flow.hits(Ev, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, Nil{})))
   LG{Laid{bw, bh, items, pick(List<&2, Spot<Ev>>, off, lines, flow.hits(Ev, para.lines(pa), ss, geo.iw(g), al, dx, dy, lh, lines)), Nil{}, Nil{}, ink, own.node(Ev, on, id, off, bw, bh, ink, links)}, gi.gc(texts)}
 
@@ -3155,14 +3236,14 @@ def field.laid(-Ev: Data, +ff: Text.Fbox, gc: Glyph.Cache, +tag: String, +id: U3
   +op = skin.op(sk)
   +co = env.colors(e)
   +caret = opt(Paint.Item, fo, Paint.Fill{cx, cy, 1, lh, 0, col, 255}, Nil{})
-  +gt = para.items(Ev, para.lines(pa), Tint{IMap.new(&2, SpanAt<Ev>), pick(U32, empty, colors.hint(co), col), op, ff}, iw, View.text_start{}, 0, 0, lh, baseline(ff, pen.face(p), pen.size(p), lh), GI{caret, gc})
+  +gt = para.items(Ev, para.lines(pa), Tint{IMap.new(&2, SpanAt<Ev>), pick(U32, empty, colors.hint(co), col), op, ff, env.scale(e)}, iw, View.text_start{}, 0, 0, lh, baseline(ff, pen.face(p), pen.size(p), lh), GI{caret, gc})
   +texts = gi.items(gt)
   +a = U32.min(env.caret(e), env.anchor(e))
   +b = U32.max(env.caret(e), env.anchor(e))
   +inner = pick(List<&2, Paint.Item>, fo && Bool.not(empty) && (a < b : U32), sel.items(pa, a, b, U32.max(iw, para.w(pa)), lh, co, texts), texts)
   +items = box.items(skin.noclip(sk), bw, bh, [Paint.Clip{lay.left(l), lay.top(l), iw, ih, 0, [Paint.Offset{tx, ty, inner}]}])
   +own = opt(Spot<Ev>, Bool.not(off), Box{0, 0, bw, bh, field{id, on, pa, tx, ty}}, spot.trace(Ev, tr, tag, bw, bh, Nil{}))
-  +ink = items.ink(items, 0, 0)
+  +ink = items.ink.s(items, 0, 0, env.scale(e))
   LG{Laid{bw, bh, items, pick(List<&2, Spot<Ev>>, tr, para.spots(Ev, para.lines(pa), iw, View.text_start{}, tx, ty, lh, own), own), Nil{}, Nil{}, ink, opt(Nd<Ev>, Bool.not(off), Nd{0, 0, bw, bh, field{id, on, pa, tx, ty}, ink, Nil{}}, Nil{})}, gi.gc(gt)}
 
 # ---------- Icon, box, scroll, mark ----------
@@ -3875,7 +3956,7 @@ def place(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +d:
     case 1n+f Con{m, rest} Con{Reuse{l}, sr}:
       placed.cons(Ev, l, place(~St, ~Ev, ~part, 1n+f, rest, sr, st, e, col, op, under, acc))
     case 1n+f Con{Mt{me, p}, rest} Con{Spec{w, ex, hh, h}, sr}:
-      +lg = text.laid(Ev, env.fonts(e), acc.gc(Ev, acc), me, p, w, ex, hh, h, col, op, env.trace(e))
+      +lg = text.laid(Ev, env.fonts(e), acc.gc(Ev, acc), me, p, w, ex, hh, h, col, op, env.trace(e), env.scale(e))
       placed.cons(Ev, lg.laid(Ev, lg), place(~St, ~Ev, ~part, 1n+f, rest, sr, st, e, col, op, under, acc.with_gc(Ev, acc, lg.gc(Ev, lg))))
     case 1n+f Con{Ml{z, at, kid}, rest} Con{s, sr}:
       placed.cons(Ev, pend.laid(Ev, z, at, kid, col, under), place(~St, ~Ev, ~part, 1n+f, rest, sr, st, e, col, op, under, acc))
@@ -3942,7 +4023,7 @@ def place(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +d:
       placed.cons(Ev, vd.cl(Ev, vd), place(~St, ~Ev, ~part, 1n+f, rest, sr, st, e, col, op, under, acc.vs(Ev, acc, vr.id(Ev, vr), vd.vs(Ev, vd))))
     case 1n+f Con{Mb{tag, id, on, off, lk, p, para{me, sp}, lo, hi}, rest} Con{Spec{w, ex, hh, h}, sr}:
       +sk = skin.now(lk, e, id, off)
-      +lf = flow.laid(Ev, env.fonts(e), acc.gc(Ev, acc), tag, id, on, off, lk, p, me, sp, geo(look.lay(lk), hi, w, ex, hh, h), sk, col.now(lk, e, id, off, col), env.trace(e))
+      +lf = flow.laid(Ev, env.fonts(e), acc.gc(Ev, acc), tag, id, on, off, lk, p, me, sp, geo(look.lay(lk), hi, w, ex, hh, h), sk, col.now(lk, e, id, off, col), env.trace(e), env.scale(e))
       placed.cons(Ev, lg.laid(Ev, lf), place(~St, ~Ev, ~part, 1n+f, rest, sr, st, e, col, op, under, acc.with_gc(Ev, acc, lg.gc(Ev, lf))))
     case 1n+f Con{Mb{tag, id, on, off, lk, p, glyph{name}, lo, hi}, rest} Con{Spec{w, ex, hh, h}, sr}:
       +li = icon.laid(Ev, id, on, off, lk, name, geo(look.lay(lk), hi, w, ex, hh, h), skin.now(lk, e, id, off), col.now(lk, e, id, off, col), op, env.trace(e))
@@ -4461,6 +4542,52 @@ def layers.n(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, 
       +more = step.more(Ev, s)
       layers.n(~St, ~Ev, ~part, m, pend.in(Ev, more, rest), (next + pend.len(Ev, more) : U32), st, e, step.laid(Ev, s), step.acc(Ev, s), cat(U32, step.fo(Ev, s), fo))
 
+# ---------- Scale: painting in pixels ----------
+
+def f.k(+v: F32, +k: F32) -> F32:
+  (v * k : F32)
+
+def segs.scale(ss: List<&2, Paint.Seg>, +k: F32) -> List<&2, Paint.Seg>:
+  match ss:
+    case Nil{}:
+      Nil{}
+    case Con{Paint.Seg{+ax, +ay, +bx, +by, +hw, +c}, rest}:
+      Paint.Seg{f.k(ax, k), f.k(ay, k), f.k(bx, k), f.k(by, k), f.k(hw, k), c} <> segs.scale(rest, k)
+
+# A display list in points made one in pixels: every geometry times s (fills, rings and their widths,
+# radii, clips, offsets, strokes: an icon is drawn from its paths at s). Glyph runs are left as they
+# are: they were drawn at s already (`frags.items`).
+def items.scale(items: List<&2, Paint.Item>, +s: U32) -> List<&2, Paint.Item>:
+  match items:
+    case Nil{}:
+      Nil{}
+    case Con{Paint.Fill{+x, +y, +w, +h, +r, +c, +a}, rest}:
+      Paint.Fill{(x * s : U32), (y * s : U32), (w * s : U32), (h * s : U32), (r * s : U32), c, a} <> items.scale(rest, s)
+    case Con{Paint.Ring{+x, +y, +w, +h, +r, +wd, +c, +a}, rest}:
+      Paint.Ring{(x * s : U32), (y * s : U32), (w * s : U32), (h * s : U32), (r * s : U32), (wd * s : U32), c, a} <> items.scale(rest, s)
+    case Con{Paint.Ink{ss}, rest}:
+      Paint.Ink{segs.scale(ss, U32.to_f32(s))} <> items.scale(rest, s)
+    case Con{Paint.InkA{ss, +a}, rest}:
+      Paint.InkA{segs.scale(ss, U32.to_f32(s)), a} <> items.scale(rest, s)
+    case Con{Paint.Clip{+x, +y, +w, +h, +r, inner}, rest}:
+      Paint.Clip{(x * s : U32), (y * s : U32), (w * s : U32), (h * s : U32), (r * s : U32), items.scale(inner, s)} <> items.scale(rest, s)
+    case Con{Paint.Offset{+x, +y, inner}, rest}:
+      Paint.Offset{(x * s : U32), (y * s : U32), items.scale(inner, s)} <> items.scale(rest, s)
+    case Con{g, rest}:
+      g <> items.scale(rest, s)
+
+def out.scale.by(-Ev: Data, one: Bool, +s: U32, o: Out<Ev>) -> Out<Ev>:
+  match one:
+    case True{}:
+      o
+    case False{}:
+      Out{Laid{+w, +h, items, sp, pe, so, ik, nd}, c, n, pk, sc, sx, sy, fo, ag} = o
+      Out{Laid{(w * s : U32), (h * s : U32), items.scale(items, s), sp, pe, so, ik, nd}, c, n, pk, sc, sx, sy, fo, ag}
+
+# At scale 1 the Out as it is; else its painted size and display list in pixels (all else in points).
+def out.scale(-Ev: Data, +s: U32, o: Out<Ev>) -> Out<Ev>:
+  out.scale.by(Ev, U32.is_eq(s, 1), s, o)
+
 def layout(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +st: St, +root: View.Node<Ev>, +p: View.Pen, +e: Env, +cache: Cache<Ev>) -> Out<Ev>:
   +c1 = cache.tick(Ev, cache)
   +ns = {[root] : List<&2, View.Node<Ev>>}
@@ -4471,7 +4598,7 @@ def layout(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +s
   +a = placed.acc(Ev, r)
   +a2 = acc.with(Ev, a, sweep(Ev, U32.is_eq((cache.gen(Ev, c1) % sweep.every() : U32), 0), ms, acc.cache(Ev, a)))
   +q = pends.num(Ev, laid.pend(Ev, l), 0)
-  layers.n(~St, ~Ev, ~part, layers.cap(), pend.in(Ev, q, Nil{}), pend.len(Ev, q), st, e, laid.nopend(Ev, l), a2, focus.of(Ev, l))
+  out.scale(Ev, env.scale(e), layers.n(~St, ~Ev, ~part, layers.cap(), pend.in(Ev, q, Nil{}), pend.len(Ev, q), st, e, laid.nopend(Ev, l), a2, focus.of(Ev, l)))
 
 # ---------- Dump ----------
 
