@@ -6,6 +6,7 @@
 #   ./native [dark] [frames N]            the gallery in a window (Esc does nothing: the close button quits)
 #   ./native shot SCRIPT DIR [dark]       a script of events played headlessly, a BMP per step in DIR
 #   ./native bench                        timings of the pure steps
+#   shot and bench take `scale N`         drawn at N pixels a point (headless; a window asks its own)
 #
 # ---------- The shell ----------
 #
@@ -47,6 +48,18 @@
 # the last sync (`Stage.edited`: the app may have refused the edit and said nothing changed), or when
 # the stage does not know the field yet.
 #
+# ---------- Scale ----------
+#
+# `scaled(Ev, shell, s)` sets how many pixels a point is (1 at `shell0`; 2 on a Retina display once
+# Bend's window can give them, see `window_scale`). The stage, the layout's spots, hit tests, focus
+# order, scroll offsets and `ink` stay in points (LAYOUT.bend's "Scale"); only the picture is in
+# pixels: `draw` lays out with `Layout.env.scaled(env, s)` and paints a w·s by h·s image (`Paint.frame`
+# and `Paint.patch` at that size), and a state change patches its ids' ink × s. The window's events
+# come in pixels when its scale is on: `input` turns them into points where they enter (STAGE.bend's
+# `points`: positions divided by s rounded down, wheel deltas divided by s exactly, the remainder kept
+# for the next delta), so the stage reads points. A change of s lays out again and paints a whole
+# frame; the same s changes nothing. At s = 1 every step is what it was before the scale existed.
+#
 # ---------- The loop ----------
 #
 # `run` is a generic window loop, a template: it opens the window, then each frame shows the picture
@@ -87,7 +100,8 @@
 # recursion.) `changed` must be True whenever anything the view shows changed.
 #
 # Limits now:
-# - The window is fixed in size (Bend's window cannot be resized) and drawn at 1x.
+# - The window is fixed in size (Bend's window cannot be resized) and drawn at 1x: Bend 2.0.40 cannot
+#   give a window more pixels than points; `window_scale` is the one place that changes when it can.
 # - No cursor shapes, no clipboard, no IME composition drawn, no caret blinking (Bend gaps or v1).
 
 import Base
@@ -138,37 +152,62 @@ def slt(+a: U32, +b: U32) -> Bool:
 # ph, pp, pf: the hover, press and focus shown of the last picture; prev: the stage's rev then; how:
 # what the last draw did (0 the same image, 1 a patch, 2 a whole frame) and the area it patched.
 type Shell<-Ev: Data> is Data:
-  Shell{stage: Stage.Stage<Ev>, cache: Layout.Cache<Ev>, out: Maybe<&2, Layout.Out<Ev>>, ff: Text.Fbox, w: U32, h: U32, pending: List<&2, Event>, later: List<&2, Stage.Told<Ev>>, ph: U32, pp: U32, pf: U32, prev: U32, how: U32, area: Paint.Area}
+  Shell{stage: Stage.Stage<Ev>, cache: Layout.Cache<Ev>, out: Maybe<&2, Layout.Out<Ev>>, ff: Text.Fbox, w: U32, h: U32, pending: List<&2, Stage.In>, later: List<&2, Stage.Told<Ev>>, ph: U32, pp: U32, pf: U32, prev: U32, how: U32, area: Paint.Area, px: Stage.Px}
 
 # A shell for a window of w by h, with the loaded fonts (in a box: `Text.fbox{fonts}`, or
 # `Text.fbox{Face.on_dark(fonts)}` for a dark screen).
 def shell0(-Ev: Data, +ff: Text.Fbox, +w: U32, +h: U32) -> Shell<Ev>:
-  Shell{Stage.stage0(Ev), Layout.cache0(Ev), None{}, ff, w, h, Nil{}, Nil{}, 0, 0, 0, 0, 0, Paint.Area{0, 0, 0, 0}}
+  Shell{Stage.stage0(Ev), Layout.cache0(Ev), None{}, ff, w, h, Nil{}, Nil{}, 0, 0, 0, 0, 0, Paint.Area{0, 0, 0, 0}, Stage.px.of(1)}
 
 def sh.stage(-Ev: Data, +s: Shell<Ev>) -> Stage.Stage<Ev>:
   match s:
-    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
       st
 
 def sh.out(-Ev: Data, +s: Shell<Ev>) -> Maybe<&2, Layout.Out<Ev>>:
   match s:
-    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
       o
 
-def sh.pending(-Ev: Data, +s: Shell<Ev>) -> List<&2, Event>:
+def sh.pending(-Ev: Data, +s: Shell<Ev>) -> List<&2, Stage.In>:
   match s:
-    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
       pe
 
 def sh.how(-Ev: Data, +s: Shell<Ev>) -> U32:
   match s:
-    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
       hw
 
 def sh.area(-Ev: Data, +s: Shell<Ev>) -> Paint.Area:
   match s:
-    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
       ar
+
+def sh.px(-Ev: Data, +s: Shell<Ev>) -> Stage.Px:
+  match s:
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      sp
+
+# The display's scale the shell draws at: how many pixels a point is (1 at `shell0`).
+def sh.scale(-Ev: Data, +s: Shell<Ev>) -> U32:
+  Stage.px.scale(sh.px(Ev, s))
+
+def scaled.go(-Ev: Data, +same: Bool, +s: Shell<Ev>, +k: U32) -> Shell<Ev>:
+  match same:
+    case True{}:
+      s
+    case False{}:
+      match s:
+        case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+          Shell{Stage.bump(Ev, st, True{}), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, Stage.px.of(k)}
+
+# The shell at the display's scale k (pixels a point, 0 read as 1; see "Scale" in the header). The same
+# k as now: the shell as it is (so the loop may ask every frame for nothing). Another: the next draw
+# lays out again and paints a whole frame of w·k by h·k, and the wheel's kept remainders are dropped
+# (less than 1/4096 of a point).
+def scaled(-Ev: Data, +s: Shell<Ev>, +k: U32) -> Shell<Ev>:
+  scaled.go(Ev, U32.is_eq(sh.scale(Ev, s), U32.max(k, 1)), s, k)
 
 # The display list on the screen now (empty before the first draw).
 def out.items(-Ev: Data, +m: Maybe<&2, Layout.Out<Ev>>) -> List<&2, Paint.Item>:
@@ -183,8 +222,8 @@ def sh.items(-Ev: Data, +s: Shell<Ev>) -> List<&2, Paint.Item>:
 
 def sh.with_stage(-Ev: Data, +s: Shell<Ev>, +x: Stage.Stage<Ev>) -> Shell<Ev>:
   match s:
-    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
-      Shell{x, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      Shell{x, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}
 
 # The box of a mark, field or scroll on the screen now (scripts aim at it).
 def out.box(-Ev: Data, +m: Maybe<&2, Layout.Out<Ev>>, +id: U32) -> Maybe<&2, Layout.Abs<Ev>>:
@@ -203,7 +242,7 @@ type In<-Ev: Data> is Data:
   In{shell: Shell<Ev>, told: List<&2, Stage.Told<Ev>>, close: Bool}
 
 type Fold<-Ev: Data> is Data:
-  Fold{stage: Stage.Stage<Ev>, told: List<&2, Stage.Told<Ev>>, rest: List<&2, Event>, close: Bool}
+  Fold{stage: Stage.Stage<Ev>, told: List<&2, Stage.Told<Ev>>, rest: List<&2, Stage.In>, close: Bool}
 
 def fed.told(-Ev: Data, +f: Stage.Fed<Ev>) -> List<&2, Stage.Told<Ev>>:
   match f:
@@ -221,54 +260,61 @@ def fed.close(-Ev: Data, +f: Stage.Fed<Ev>) -> Bool:
       cl
 
 # Feeds the events in order until one asks to wait for a layout (the rest are kept).
-def fold(-Ev: Data, +es: List<&2, Event>, +s: Stage.Stage<Ev>, +out: Layout.Out<Ev>, +acc: List<&2, Stage.Told<Ev>>, +cl: Bool, +stop: Bool) -> Fold<Ev>:
+def fold(-Ev: Data, +es: List<&2, Stage.In>, +s: Stage.Stage<Ev>, +out: Layout.Out<Ev>, +acc: List<&2, Stage.Told<Ev>>, +cl: Bool, +stop: Bool) -> Fold<Ev>:
   match es stop:
     case _ True{}:
       Fold{s, acc, es, cl}
     case Nil{} False{}:
       Fold{s, acc, Nil{}, cl}
     case Con{+e, +rest} False{}:
-      +f = Stage.feed(Ev, s, out, e)
+      +f = Stage.feed.in(Ev, s, out, e)
       fold(Ev, rest, Stage.fed.stage(Ev, f), out, cat(Stage.Told<Ev>, acc, fed.told(Ev, f)), cl || fed.close(Ev, f), fed.wait(Ev, f))
 
-def has_close(es: List<&2, Event>) -> Bool:
+def has_close(es: List<&2, Stage.In>) -> Bool:
   match es:
     case Nil{}:
       False{}
-    case Con{Close{}, rest}:
+    case Con{Stage.i_close{}, rest}:
       True{}
     case Con{e, rest}:
       has_close(rest)
 
 def input.fin(-Ev: Data, +f: Fold<Ev>, +s: Shell<Ev>) -> In<Ev>:
   match f s:
-    case Fold{s2, t, rest, cl} Shell{st, c, o2, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
-      In{Shell{s2, c, o2, ff, w, h, rest, Nil{}, ph, pp, pf, pv, hw, ar}, cat(Stage.Told<Ev>, la, t), cl}
+    case Fold{s2, t, rest, cl} Shell{st, c, o2, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      In{Shell{s2, c, o2, ff, w, h, rest, Nil{}, ph, pp, pf, pv, hw, ar, sp}, cat(Stage.Told<Ev>, la, t), cl}
 
-def input.with(-Ev: Data, +o: Maybe<&2, Layout.Out<Ev>>, +s: Shell<Ev>, +es: List<&2, Event>) -> In<Ev>:
+def input.with(-Ev: Data, +o: Maybe<&2, Layout.Out<Ev>>, +s: Shell<Ev>, +es: List<&2, Stage.In>) -> In<Ev>:
   match o s:
-    case None{} Shell{st, c, o2, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
-      In{Shell{st, c, o2, ff, w, h, es, Nil{}, ph, pp, pf, pv, hw, ar}, la, has_close(es)}
-    case Some{+out} Shell{st, c, o2, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
-      input.fin(Ev, fold(Ev, es, st, out, Nil{}, False{}, False{}), Shell{st, c, o2, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar})
+    case None{} Shell{st, c, o2, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      In{Shell{st, c, o2, ff, w, h, es, Nil{}, ph, pp, pf, pv, hw, ar, sp}, la, has_close(es)}
+    case Some{+out} Shell{st, c, o2, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      input.fin(Ev, fold(Ev, es, st, out, Nil{}, False{}, False{}), Shell{st, c, o2, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp})
+
+def input.pts(-Ev: Data, +p: Stage.Pts, +s: Shell<Ev>) -> In<Ev>:
+  match p s:
+    case Stage.Pts{ins, q} Shell{st, c, +o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      input.with(Ev, o, Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, q}, cat(Stage.In, pe, ins))
 
 # The frame's events fed to the stage, after those still waiting from the frame before: the shell,
-# the app's messages in order, and whether the window asked to close.
+# the app's messages in order, and whether the window asked to close. This is where the window's
+# events enter: they are turned into points here (STAGE.bend's `points`: pixels / the shell's scale,
+# exact; at scale 1 unchanged), and everything after reads points.
 def input(-Ev: Data, +s: Shell<Ev>, +events: List<&2, Event>) -> In<Ev>:
-  input.with(Ev, sh.out(Ev, s), s, cat(Event, sh.pending(Ev, s), events))
+  input.pts(Ev, Stage.points(events, sh.px(Ev, s)), s)
 
 def focus.with(-Ev: Data, +f: Stage.Fed<Ev>, +s: Shell<Ev>) -> Shell<Ev>:
   match f s:
-    case Stage.Fed{s2, t, wt, cl} Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
-      Shell{s2, c, o, ff, w, h, pe, cat(Stage.Told<Ev>, la, t), ph, pp, pf, pv, hw, ar}
+    case Stage.Fed{s2, t, wt, cl} Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      Shell{s2, c, o, ff, w, h, pe, cat(Stage.Told<Ev>, la, t), ph, pp, pf, pv, hw, ar, sp}
 
 # The fonts (and so the ground text is lifted for) the next draws use: a theme switch at runtime
 # passes `Text.fbox{fonts}` for a light screen, `Text.fbox{Face.on_dark(fonts)}` for a dark one, with
 # the theme's pen and colors to `draw`. The next draw lays out again and paints the whole frame.
 def ground(-Ev: Data, +s: Shell<Ev>, +ff: Text.Fbox) -> Shell<Ev>:
   match s:
-    case Shell{st, c, o, f0, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
-      Shell{Stage.bump(Ev, st, True{}), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}
+    case Shell{st, c, o, f0, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      Shell{Stage.bump(Ev, st, True{}), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}
 
 # The app sends the scroll with this id to its end (a chat after the person sent a message): at the
 # next draw it is at its end and, a `stick` scroll, stuck there following new content until the person
@@ -276,17 +322,17 @@ def ground(-Ev: Data, +s: Shell<Ev>, +ff: Text.Fbox) -> Shell<Ev>:
 # change: the next draw lays out and paints the frame.
 def to_end(-Ev: Data, +s: Shell<Ev>, +id: U32) -> Shell<Ev>:
   match s:
-    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
-      Shell{Stage.to_end(Ev, st, id), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      Shell{Stage.to_end(Ev, st, id), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}
 
 # The app moves the focus (APP.bend's focus{id}); the field it leaves sends its change with the next
 # frame's messages.
 def focus(-Ev: Data, +s: Shell<Ev>, +id: U32) -> Shell<Ev>:
   match s:
-    case Shell{st, c, None{}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
+    case Shell{st, c, None{}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
       s
-    case Shell{st, c, Some{+o}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
-      focus.with(Ev, Stage.focus(Ev, st, o, id), Shell{st, c, Some{o}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar})
+    case Shell{st, c, Some{+o}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      focus.with(Ev, Stage.focus(Ev, st, o, id), Shell{st, c, Some{o}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp})
 
 # ---------- The focused field, from the view ----------
 
@@ -343,23 +389,23 @@ def sig(-Ev: Data, +s: Stage.Stage<Ev>) -> List<&2, U32>:
 def u32s.eq(xs: List<&2, U32>, +ys: List<&2, U32>) -> Bool:
   Layout.u32s_eq(xs, ys)
 
-def lay.more(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +fuel: Nat, +done: Bool, +st: St, +root: View.Node<Ev>, +pen: View.Pen, +colors: Layout.Colors, +ff: Text.Fbox, +w: U32, +h: U32, +s: Stage.Stage<Ev>, +out: Layout.Out<Ev>) -> LS<Ev>:
+def lay.more(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +fuel: Nat, +done: Bool, +st: St, +root: View.Node<Ev>, +pen: View.Pen, +colors: Layout.Colors, +ff: Text.Fbox, +w: U32, +h: U32, +sc: U32, +s: Stage.Stage<Ev>, +out: Layout.Out<Ev>) -> LS<Ev>:
   match fuel done:
     case _ True{}:
       LS{s, out}
     case 0n False{}:
       LS{s, out}
     case 1n+f False{}:
-      +out2 = Layout.layout(~St, ~Ev, ~part, st, root, pen, Stage.env(Ev, s, Text.unbox(ff), w, h, colors), Layout.out.cache(Ev, out))
+      +out2 = Layout.layout(~St, ~Ev, ~part, st, root, pen, Layout.env.scaled(Stage.env(Ev, s, Text.unbox(ff), w, h, colors), sc), Layout.out.cache(Ev, out))
       +s2 = Stage.took(Ev, s, out2)
-      lay.more(~St, ~Ev, ~part, f, u32s.eq(sig(Ev, s), sig(Ev, s2)) && Bool.not(Layout.out.again(Ev, out2)), st, root, pen, colors, ff, w, h, s2, out2)
+      lay.more(~St, ~Ev, ~part, f, u32s.eq(sig(Ev, s), sig(Ev, s2)) && Bool.not(Layout.out.again(Ev, out2)), st, root, pen, colors, ff, w, h, sc, s2, out2)
 
-# Layout, then the stage takes what it answered; again (three layouts in all at most) while that moved
-# what is drawn or the layout asked for it.
-def lay(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +st: St, +root: View.Node<Ev>, +pen: View.Pen, +colors: Layout.Colors, +ff: Text.Fbox, +w: U32, +h: U32, +s: Stage.Stage<Ev>, +cache: Layout.Cache<Ev>) -> LS<Ev>:
-  +out = Layout.layout(~St, ~Ev, ~part, st, root, pen, Stage.env(Ev, s, Text.unbox(ff), w, h, colors), cache)
+# Layout (in points, painted at the scale sc), then the stage takes what it answered; again (three
+# layouts in all at most) while that moved what is drawn or the layout asked for it.
+def lay(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +st: St, +root: View.Node<Ev>, +pen: View.Pen, +colors: Layout.Colors, +ff: Text.Fbox, +w: U32, +h: U32, +sc: U32, +s: Stage.Stage<Ev>, +cache: Layout.Cache<Ev>) -> LS<Ev>:
+  +out = Layout.layout(~St, ~Ev, ~part, st, root, pen, Layout.env.scaled(Stage.env(Ev, s, Text.unbox(ff), w, h, colors), sc), cache)
   +s2 = Stage.took(Ev, s, out)
-  lay.more(~St, ~Ev, ~part, 2n, u32s.eq(sig(Ev, s), sig(Ev, s2)) && Bool.not(Layout.out.again(Ev, out)), st, root, pen, colors, ff, w, h, s2, out)
+  lay.more(~St, ~Ev, ~part, 2n, u32s.eq(sig(Ev, s), sig(Ev, s2)) && Bool.not(Layout.out.again(Ev, out)), st, root, pen, colors, ff, w, h, sc, s2, out)
 
 def so.sig(os: List<&2, Layout.ScrollOut>) -> List<&2, U32>:
   match os:
@@ -407,6 +453,21 @@ def acc.area(+a: Acc) -> Paint.Area:
     case Acc{+x0, +y0, +x1, +y1, any}:
       Paint.Area{x0, y0, (x1 - x0 : U32), (y1 - y0 : U32)}
 
+# An area in points as the pixels it covers at the scale s (x, y signed).
+def area.px(+a: Paint.Area, +s: U32) -> Paint.Area:
+  match a:
+    case Paint.Area{+x, +y, +w, +h}:
+      Paint.Area{(x * s : U32), (y * s : U32), (w * s : U32), (h * s : U32)}
+
+# The pixels a change of hover, press and focus shown repaints, from the old screen `lo` to the new
+# `ln` (the ids before, the ids after): the union of those ids' ink in both screens (points), times
+# the scale s. None of them changed: nothing (`acc.any` False).
+def states.acc(-Ev: Data, +ph: U32, +h: U32, +pp: U32, +p: U32, +pf: U32, +f: U32, +lo: Layout.Laid<Ev>, +ln: Layout.Laid<Ev>) -> Acc:
+  acc.id(Ev, acc.id(Ev, acc.id(Ev, Acc{0, 0, 0, 0, False{}}, ph, h, lo, ln), pp, p, lo, ln), pf, f, lo, ln)
+
+def states.area(-Ev: Data, +ph: U32, +h: U32, +pp: U32, +p: U32, +pf: U32, +f: U32, +lo: Layout.Laid<Ev>, +ln: Layout.Laid<Ev>, +s: U32) -> Paint.Area:
+  area.px(acc.area(states.acc(Ev, ph, h, pp, p, pf, f, lo, ln)), s)
+
 def acc.any(+a: Acc) -> Bool:
   match a:
     case Acc{x0, y0, x1, y1, any}:
@@ -443,28 +504,29 @@ def draw.sync(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>,
     case True{}:
       Stage.sync(Ev, s, field.find(~St, ~Ev, ~part, 64n, [root], st, Stage.fid(Ev, s)))
 
-def draw.done(-Ev: Data, +p: Painted, +s2: Stage.Stage<Ev>, +out: Layout.Out<Ev>, +ff: Text.Fbox, +w: U32, +h: U32, +pe: List<&2, Event>, +la: List<&2, Stage.Told<Ev>>) -> Drawn<Ev>:
+def draw.done(-Ev: Data, +p: Painted, +s2: Stage.Stage<Ev>, +out: Layout.Out<Ev>, +ff: Text.Fbox, +w: U32, +h: U32, +pe: List<&2, Stage.In>, +la: List<&2, Stage.Told<Ev>>, +sp: Stage.Px) -> Drawn<Ev>:
   match p:
     case Painted{img, how, area}:
-      Drawn{Shell{s2, Layout.out.cache(Ev, out), Some{out}, ff, w, h, pe, la, Stage.hover(Ev, s2), Stage.press(Ev, s2), Stage.shown(Ev, s2), Stage.rev(Ev, s2), how, area}, img}
+      Drawn{Shell{s2, Layout.out.cache(Ev, out), Some{out}, ff, w, h, pe, la, Stage.hover(Ev, s2), Stage.press(Ev, s2), Stage.shown(Ev, s2), Stage.rev(Ev, s2), how, area, sp}, img}
 
 # The new screen painted from the old picture, by the shell's rule (see the header).
-def draw.laid(-Ev: Data, +ls: LS<Ev>, +o: Maybe<&2, Layout.Out<Ev>>, +colors: Layout.Colors, +changed: Bool, +ff: Text.Fbox, +w: U32, +h: U32, +pe: List<&2, Event>, +la: List<&2, Stage.Told<Ev>>, +ph: U32, +pp: U32, +pf: U32, +pv: U32, +old: Image) -> Drawn<Ev>:
+def draw.laid(-Ev: Data, +ls: LS<Ev>, +o: Maybe<&2, Layout.Out<Ev>>, +colors: Layout.Colors, +changed: Bool, +ff: Text.Fbox, +w: U32, +h: U32, +pe: List<&2, Stage.In>, +la: List<&2, Stage.Told<Ev>>, +ph: U32, +pp: U32, +pf: U32, +pv: U32, +sp: Stage.Px, +old: Image) -> Drawn<Ev>:
   match ls:
     case LS{+s2, +out}:
       +ol = old.laid(Ev, o, out)
       +lo = Layout.out.laid(Ev, ol)
       +ln = Layout.out.laid(Ev, out)
       +full = changed || is_none(Layout.Out<Ev>, o) || Bool.not(U32.is_eq(Stage.rev(Ev, s2), pv)) || Layout.out.again(Ev, out) || Bool.not(same_frame(Ev, ol, out))
-      +a = acc.id(Ev, acc.id(Ev, acc.id(Ev, Acc{0, 0, 0, 0, False{}}, ph, Stage.hover(Ev, s2), lo, ln), pp, Stage.press(Ev, s2), lo, ln), pf, Stage.shown(Ev, s2), lo, ln)
-      draw.done(Ev, paint.by(full, acc.any(a), w, h, Layout.colors.bg(colors), Layout.laid.items(Ev, ln), acc.area(a), old), s2, out, ff, w, h, pe, la)
+      +a = states.acc(Ev, ph, Stage.hover(Ev, s2), pp, Stage.press(Ev, s2), pf, Stage.shown(Ev, s2), lo, ln)
+      +sc = Stage.px.scale(sp)
+      draw.done(Ev, paint.by(full, acc.any(a), (w * sc : U32), (h * sc : U32), Layout.colors.bg(colors), Layout.laid.items(Ev, ln), area.px(acc.area(a), sc), old), s2, out, ff, w, h, pe, la, sp)
 
 def draw.go(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +st: St, +root: View.Node<Ev>, +pen: View.Pen, +colors: Layout.Colors, +changed: Bool, +sh: Shell<Ev>, +old: Image) -> Drawn<Ev>:
   match sh:
-    case Shell{+s0, +c, +o, +ff, +w, +h, +pe, +la, +ph, +pp, +pf, +pv, hw, ar}:
+    case Shell{+s0, +c, +o, +ff, +w, +h, +pe, +la, +ph, +pp, +pf, +pv, hw, ar, +sp}:
       +fid = Stage.fid(Ev, s0)
       +s1 = draw.sync(~St, ~Ev, ~part, Bool.not(U32.is_eq(fid, 0)) && (changed || Stage.edited(Ev, s0) || Bool.not(Stage.fd.known(Stage.s.fd(Ev, s0)))), s0, st, root)
-      draw.laid(Ev, lay(~St, ~Ev, ~part, st, root, pen, colors, ff, w, h, s1, c), o, colors, changed, ff, w, h, pe, la, ph, pp, pf, pv, old)
+      draw.laid(Ev, lay(~St, ~Ev, ~part, st, root, pen, colors, ff, w, h, Stage.px.scale(sp), s1, c), o, colors, changed, ff, w, h, pe, la, ph, pp, pf, pv, sp, old)
 
 def out.again(-Ev: Data, +m: Maybe<&2, Layout.Out<Ev>>) -> Bool:
   match m:
@@ -475,8 +537,8 @@ def out.again(-Ev: Data, +m: Maybe<&2, Layout.Out<Ev>>) -> Bool:
 
 def sh_same(-Ev: Data, +s: Shell<Ev>) -> Shell<Ev>:
   match s:
-    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar}:
-      Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, 0, ar}
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, 0, ar, sp}
 
 def draw.if(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +need: Bool, +st: St, +root: View.Node<Ev>, +pen: View.Pen, +colors: Layout.Colors, +changed: Bool, +sh: Shell<Ev>, +old: Image) -> Drawn<Ev>:
   match need:
@@ -491,7 +553,7 @@ def draw.if(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +
 # states changed).
 def draw(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +st: St, +root: View.Node<Ev>, +pen: View.Pen, +colors: Layout.Colors, +changed: Bool, +sh: Shell<Ev>, +old: Image) -> Drawn<Ev>:
   match sh:
-    case Shell{+s, c, +o, ff, w, h, pe, la, +ph, +pp, +pf, +pv, hw, ar}:
+    case Shell{+s, c, +o, ff, w, h, pe, la, +ph, +pp, +pf, +pv, hw, ar, sp}:
       +again = out.again(Ev, o)
       +need = changed || again || Bool.not(u32s.eq([pv, ph, pp, pf], sig(Ev, s)))
       draw.if(~St, ~Ev, ~part, need, st, root, pen, colors, changed, sh, old)
@@ -515,13 +577,28 @@ def run.drawn(-Ev: Data, -St: Data, +d: Drawn<Ev>, +st: St, window: Window, rest
     case Drawn{sh, img}:
       rest(window, img, sh, st)
 
+# The ONE place the window is asked for its scale (how many pixels a point is on the display it is on).
+# Bend 2.0.40 has no way to ask: Window.open gives one pixel per point, so this answers 1 and the
+# picture is the window's size in points. The day Bend has `Window.scale(window: Window, on: Bool) ->
+# IO(Window & U32)` (proposed upstream), the body becomes
+#     Window.scale(window, True{})
+# and nothing else changes: the loop already hands the answer to `scaled` every frame (a display of
+# another scale is followed at the next frame; the same answer costs one effect and no work).
+def window_scale(window: Window) -> IO(Window & U32):
+  IO.pure(Window & U32, (window, 1))
+
+def run.scaled(-Ev: Data, ws: Window & U32, +sh: Shell<Ev>, k: Window -> Shell<Ev> -> IO(Unit)) -> IO(Unit):
+  match ws:
+    case (window, +s):
+      k(window, scaled(Ev, sh, s))
+
 def run.next(~St: Data, ~Ev: Data, ~view: @+s: St -> View.Node<Ev>, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, stop: Bool, window: Window, +image: Image, +sh: Shell<Ev>, +st: St, +ch: Bool, +fid: U32, +pen: View.Pen, +colors: Layout.Colors, rest: Window -> Image -> Shell<Ev> -> St -> IO(Unit)) -> IO(Unit):
   match stop:
     case True{}:
       Window.close(window)
     case False{}:
       +sh2 = pick(Shell<Ev>, U32.is_eq(fid, 0), sh, focus(Ev, sh, fid))
-      run.drawn(Ev, St, draw(~St, ~Ev, ~part, st, view(st), pen, colors, ch, sh2, image), st, window, rest)
+      IO.bind(Window & U32, Unit, window_scale(window), ws => run.scaled(Ev, ws, sh2, w2 => sh3 => run.drawn(Ev, St, draw(~St, ~Ev, ~part, st, view(st), pen, colors, ch, sh3, image), st, w2, rest)))
 
 # What one frame leaves for the next: the window, its picture, the shell, the app's state.
 def run.draw(~St: Data, ~Ev: Data, ~view: @+s: St -> View.Node<Ev>, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, window: Window, +image: Image, +sh: Shell<Ev>, +t: Turn<St>, +closing: Bool, +pen: View.Pen, +colors: Layout.Colors, rest: Window -> Image -> Shell<Ev> -> St -> IO(Unit)) -> IO(Unit):
@@ -764,6 +841,12 @@ def abs.at(-Ev: Data, +m: Maybe<&2, Layout.Abs<Ev>>, +fx: U32, +fy: U32) -> U32 
 def f32(+n: U32) -> F32:
   Paint.to_f32_signed(n)
 
+# A window point (signed) as the window gives it at the scale s: its pixel.
+def at.px(r: U32 & U32, +s: U32) -> U32 & U32:
+  match r:
+    case (+x, +y):
+      ((x * s : U32), (y * s : U32))
+
 def ev.press(r: U32 & U32, +t: U32, +down: Bool) -> Event:
   match r:
     case (+x, +y):
@@ -779,16 +862,18 @@ def ev.wheel(r: U32 & U32, +dy: U32) -> Event:
     case (+x, +y):
       Scroll{f32(x), f32(y), 0.0, f32(dy)}
 
-def act.event(-Ev: Data, +a: Act, +sh: Shell<Ev>, +t: U32) -> Event:
+# A script's act as the window would give it: aimed in points (boxes are in points), in pixels at the
+# shell's scale (a wheel's delta too, as a trackpad's), so a script does the same at every scale.
+def act.event.at(-Ev: Data, +a: Act, +sh: Shell<Ev>, +s: U32, +t: U32) -> Event:
   match a:
     case a_to{id, fx, fy}:
-      ev.move(abs.at(Ev, sh.box(Ev, sh, id), fx, fy), t)
+      ev.move(at.px(abs.at(Ev, sh.box(Ev, sh, id), fx, fy), s), t)
     case a_down{id, fx, fy}:
-      ev.press(abs.at(Ev, sh.box(Ev, sh, id), fx, fy), t, True{})
+      ev.press(at.px(abs.at(Ev, sh.box(Ev, sh, id), fx, fy), s), t, True{})
     case a_up{id, fx, fy}:
-      ev.press(abs.at(Ev, sh.box(Ev, sh, id), fx, fy), t, False{})
+      ev.press(at.px(abs.at(Ev, sh.box(Ev, sh, id), fx, fy), s), t, False{})
     case a_at{x, y}:
-      ev.move((x, y), t)
+      ev.move(at.px((x, y), s), t)
     case a_key{c}:
       Key{c, True{}}
     case a_key_up{c}:
@@ -796,7 +881,10 @@ def act.event(-Ev: Data, +a: Act, +sh: Shell<Ev>, +t: U32) -> Event:
     case a_text{s}:
       Text{s}
     case a_wheel{id, dy}:
-      ev.wheel(abs.at(Ev, sh.box(Ev, sh, id), 50, 50), dy)
+      ev.wheel(at.px(abs.at(Ev, sh.box(Ev, sh, id), 50, 50), s), (dy * s : U32))
+
+def act.event(-Ev: Data, +a: Act, +sh: Shell<Ev>, +t: U32) -> Event:
+  act.event.at(Ev, a, sh, sh.scale(Ev, sh), t)
 
 def acts.events(-Ev: Data, as: List<&2, Act>, +sh: Shell<Ev>, +t: U32) -> List<&2, Event>:
   match as:
@@ -899,9 +987,10 @@ def fr.drawn(+d: Drawn<G>, +st2: GSt, +name: String, +ntold: U32) -> Fr:
   match d:
     case Drawn{+sh2, +img2}:
       +th = g.th(st2)
-      +ref = Paint.frame(gw(), gh(), Layout.colors.bg(Look.colors(th)), sh.items(G, sh2))
+      +sc = sh.scale(G, sh2)
+      +ref = Paint.frame((gw() * sc : U32), (gh() * sc : U32), Layout.colors.bg(Look.colors(th)), sh.items(G, sh2))
       +s = Stage.s.fd(G, sh.stage(G, sh2))
-      Fr{sh2, st2, img2, name ++ ": " ++ how.name(sh.how(G, sh2)) ++ " " ++ area.show(sh.area(G, sh2)) ++ ", differs from frame in " ++ U32.show(diff(img2, ref, gw(), gh())) ++ " px; told " ++ U32.show(ntold) ++ "; hover " ++ U32.show(Stage.hover(G, sh.stage(G, sh2))) ++ " press " ++ U32.show(Stage.press(G, sh.stage(G, sh2))) ++ " focus " ++ U32.show(Stage.focused(G, sh.stage(G, sh2))) ++ "/" ++ U32.show(Stage.shown(G, sh.stage(G, sh2))) ++ " caret " ++ U32.show(Stage.fd.caret(s)) ++ "-" ++ U32.show(Stage.fd.anchor(s)) ++ " list y " ++ U32.show(Layout.scroll.y(Stage.scrolled(G, sh.stage(G, sh2), 30))) ++ "; said: " ++ g.said.of(st2) ++ " name: [" ++ g.name(st2) ++ "] draft: [" ++ g.draft(st2) ++ "]"}
+      Fr{sh2, st2, img2, name ++ ": " ++ how.name(sh.how(G, sh2)) ++ " " ++ area.show(sh.area(G, sh2)) ++ ", differs from frame in " ++ U32.show(diff(img2, ref, (gw() * sc : U32), (gh() * sc : U32))) ++ " px; told " ++ U32.show(ntold) ++ "; hover " ++ U32.show(Stage.hover(G, sh.stage(G, sh2))) ++ " press " ++ U32.show(Stage.press(G, sh.stage(G, sh2))) ++ " focus " ++ U32.show(Stage.focused(G, sh.stage(G, sh2))) ++ "/" ++ U32.show(Stage.shown(G, sh.stage(G, sh2))) ++ " caret " ++ U32.show(Stage.fd.caret(s)) ++ "-" ++ U32.show(Stage.fd.anchor(s)) ++ " list y " ++ U32.show(Layout.scroll.y(Stage.scrolled(G, sh.stage(G, sh2), 30))) ++ "; said: " ++ g.said.of(st2) ++ " name: [" ++ g.name(st2) ++ "] draft: [" ++ g.draft(st2) ++ "]"}
 
 def g.show(+m: G) -> String:
   match m:
@@ -960,7 +1049,7 @@ def fr.log(+f: Fr) -> String:
 def fr.idle(+f: Fr) -> Bool:
   match f:
     case Fr{sh, st, img, l}:
-      List.is_empty(&2, Event, sh.pending(G, sh))
+      List.is_empty(&2, Stage.In, sh.pending(G, sh))
 
 type Fl is Data:
   Fl{fr: Fr, log: List<&2, String>}
@@ -997,7 +1086,7 @@ def shot.after(+fl: Fl, +k: U32, +dir: String, +name: String, next: Shell<G> -> 
     case Fl{Fr{+sh, +st, +img, +l}, +log}:
       do IO<Unit>:
         print.all(List.reverse(&2, String, log))
-        Shot.save(dir ++ "/" ++ name ++ "_" ++ pad3(k) ++ ".bmp", gw(), gh(), img)
+        Shot.save(dir ++ "/" ++ name ++ "_" ++ pad3(k) ++ ".bmp", (gw() * sh.scale(G, sh) : U32), (gh() * sh.scale(G, sh) : U32), img)
         next(sh, st, img)
 
 def shot.steps(steps: List<&2, Step>, +k: U32, +dir: String, +name: String, +sh: Shell<G>, +st: GSt, +img: Image, +t: U32) -> IO(Unit):
@@ -1195,13 +1284,13 @@ def theme.of(+dark: Bool) -> Look.Theme:
 def fonts.of(+dark: Bool, +f: Face.Fonts) -> Text.Fbox:
   Text.fbox{pick(Face.Fonts, dark, Face.on_dark(f), f)}
 
-def start.shot(+fs: Text.Fbox, +th: Look.Theme, +name: String, +dir: String) -> IO(Unit):
-  shot.steps(script(name), 0, dir, name, shell0(G, fs, gw(), gh()), gst0(th, fs), Pix{Layout.colors.bg(Look.colors(th))}, 1000)
+def start.shot(+fs: Text.Fbox, +th: Look.Theme, +name: String, +dir: String, +sc: U32) -> IO(Unit):
+  shot.steps(script(name), 0, dir, name, scaled(G, shell0(G, fs, gw(), gh()), sc), gst0(th, fs), Pix{Layout.colors.bg(Look.colors(th))}, 1000)
 
-def start.bench(+fs: Text.Fbox, +th: Look.Theme) -> IO(Unit):
+def start.bench(+fs: Text.Fbox, +th: Look.Theme, +sc: U32) -> IO(Unit):
   do IO<Unit>:
-    IO.print("bench: the first frame")
-    +f : Fr = frame.one(shell0(G, fs, gw(), gh()), gst0(th, fs), Pix{Layout.colors.bg(Look.colors(th))}, Nil{}, "first")
+    IO.print("bench: the first frame (scale " ++ U32.show(sc) ++ ")")
+    +f : Fr = frame.one(scaled(G, shell0(G, fs, gw(), gh()), sc), gst0(th, fs), Pix{Layout.colors.bg(Look.colors(th))}, Nil{}, "first")
     IO.print(fr.log(f))
     bench.run(f)
 
@@ -1233,12 +1322,16 @@ def arg.after(as: List<&2, String>, +x: String, +d: String) -> String:
 def nat.of(+s: String) -> Nat:
   U32.to_nat(Maybe.default(&2, U32, U32.read(s), 4294967295))
 
+# The scale headless modes draw at (`scale N`, 1 to 4; 1 when not given). A window asks its own.
+def scale.arg(+as: List<&2, String>) -> U32:
+  U32.min(U32.max(Maybe.default(&2, U32, U32.read(arg.after(as, "scale", "1")), 1), 1), 4)
+
 def start.mode(+mode: U32, +fs: Text.Fbox, +th: Look.Theme, +as: List<&2, String>) -> IO(Unit):
   match mode:
     case 0:
-      start.shot(fs, th, arg.after(as, "shot", "hover"), arg.after(as, arg.after(as, "shot", "hover"), "."))
+      start.shot(fs, th, arg.after(as, "shot", "hover"), arg.after(as, arg.after(as, "shot", "hover"), "."), scale.arg(as))
     case 1:
-      start.bench(fs, th)
+      start.bench(fs, th, scale.arg(as))
     case _:
       start.window(fs, th, nat.of(arg.after(as, "frames", "4294967295")))
 
@@ -1259,18 +1352,18 @@ def script.known(+n: String) -> Bool:
   String.eq(n, "hover") || String.eq(n, "tab") || String.eq(n, "type") || String.eq(n, "composer") || String.eq(n, "layer") || String.eq(n, "link") || String.eq(n, "wheel")
 
 # Whether the arguments are a form the usage names. `need`: 0 any option next, 1 the number after
-# `frames`, 2 the script after `shot`, 3 the folder after it.
+# `frames` or `scale`, 2 the script after `shot`, 3 the folder after it.
 def args.ok(as: List<&2, String>, +need: U32) -> Bool:
   match as:
     case Nil{}:
       U32.is_eq(need, 0)
     case Con{+a, rest}:
-      +next = pick(U32, U32.is_eq(need, 0), pick(U32, String.eq(a, "frames"), 1, pick(U32, String.eq(a, "shot"), 2, 0)), pick(U32, U32.is_eq(need, 2), 3, 0))
-      +fine = pick(Bool, U32.is_eq(need, 0), String.eq(a, "dark") || String.eq(a, "bench") || String.eq(a, "frames") || String.eq(a, "shot"), pick(Bool, U32.is_eq(need, 1), Maybe.is_some(&2, U32, U32.read(a)), pick(Bool, U32.is_eq(need, 2), script.known(a), Bool.not(String.is_empty(a)) && Bool.not(String.starts_with(a, "-")))))
+      +next = pick(U32, U32.is_eq(need, 0), pick(U32, String.eq(a, "frames") || String.eq(a, "scale"), 1, pick(U32, String.eq(a, "shot"), 2, 0)), pick(U32, U32.is_eq(need, 2), 3, 0))
+      +fine = pick(Bool, U32.is_eq(need, 0), String.eq(a, "dark") || String.eq(a, "bench") || String.eq(a, "frames") || String.eq(a, "scale") || String.eq(a, "shot"), pick(Bool, U32.is_eq(need, 1), Maybe.is_some(&2, U32, U32.read(a)), pick(Bool, U32.is_eq(need, 2), script.known(a), Bool.not(String.is_empty(a)) && Bool.not(String.starts_with(a, "-")))))
       fine && args.ok(rest, next)
 
 def usage() -> String:
-  "usage: native [dark] [frames N]            the gallery in a window (N frames at most)\n       native shot SCRIPT DIR [dark]      a script played headlessly, a BMP per step in DIR\n                                          (SCRIPT: hover, tab, type, composer, layer, link, wheel)\n       native bench                       timings of the pure steps\nRun it from Bend-UI's folder (it reads ./fonts)."
+  "usage: native [dark] [frames N]            the gallery in a window (N frames at most)\n       native shot SCRIPT DIR [dark]      a script played headlessly, a BMP per step in DIR\n                                          (SCRIPT: hover, tab, type, composer, layer, link, wheel)\n       native bench                       timings of the pure steps\n       shot and bench take [scale N]      drawn at N pixels a point (1 to 4; the window asks its own)\nRun it from Bend-UI's folder (it reads ./fonts)."
 
 def main.go(+as: List<&2, String>, +ok: Bool) -> IO(Unit):
   match ok:

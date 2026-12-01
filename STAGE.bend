@@ -48,9 +48,12 @@
 # - Move{id, tool, x, y, time}: hover and drag; past the window only while a button holds it.
 # - Leave{id}: the pointer with no button down left the window. Lost{id}: a pressed pointer was taken
 #   away (the window lost the focus, 524-529).
-# - Scroll{x, y, dx, dy}: scrollingDeltaX / Y (815-816), points (pixels here: the window is 1x),
-#   positive toward the page's top and left (Base). A wheel that is not precise gives lines, not
-#   points: Bend does not say which (hasPreciseScrollingDeltas is not passed on).
+# - Scroll{x, y, dx, dy}: scrollingDeltaX / Y (815-816), points (pixels at 1x), positive toward the
+#   page's top and left (Base). A wheel that is not precise gives lines, not points: Bend does not say
+#   which (hasPreciseScrollingDeltas is not passed on).
+# - With the window's scale on (a proposed `Window.scale`), positions and a trackpad's deltas come in
+#   the image's pixels; `points` (below) turns them into points where they enter, so everything here
+#   reads points.
 # - Focus{on}: the window became key or stopped being key; before Focus{False} Bend sends Lost for
 #   each pressed pointer and a Key up for each key held (window_focus, 524-534).
 # - Close{}: the close button (windowShouldClose answers NO, 965-968): the loop decides.
@@ -1714,6 +1717,92 @@ def feed.in(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +i: In) -> Fed<Ev>:
 # whether the next event must wait for a layout, and whether the window asked to close.
 def feed(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +e: Event) -> Fed<Ev>:
   feed.in(Ev, s, out, in.of(e))
+
+# ---------- The display's scale: pixels in, points out ----------
+#
+# With the window's scale on (s pixels a point, 2 on a Retina display), Press, Move and Scroll
+# positions and a trackpad's Scroll deltas come in pixels. The stage works in points, so the shell
+# turns each event's numbers into points once, where the events enter (`points`), and everything
+# after it is as at s = 1:
+# - A position: the point whose s x s pixels hold the pixel the event names (the nearest whole pixel
+#   to the window's F32, then divided by s rounded down, signed): pixel (2x, 2y) and (2x+1, 2y+1)
+#   at s = 2 are point (x, y), as the picture painted at s shows that point there.
+# - A wheel delta: the window's F32 rounded to the nearest 1/4096 px (as at s = 1), then divided by
+#   s exactly: what the division leaves (0..s-1, in 1/4096 px) is kept per axis in `Px` and added to
+#   the next delta, so a run of deltas scrolls their sum / s points with nothing lost (the stage keeps
+#   its own fraction of a point per scroll as before). The remainder belongs to the wheel, not to a
+#   scroll: at most s-1 4096ths of a pixel go on to the next scroll the wheel moves.
+# - At s = 1 every number passes unchanged and nothing is kept: `points` is `in.of`.
+# Bend does not say whether a Scroll came from a trackpad (precise, pixels) or a wheel (lines, which
+# the window does not multiply by s): a wheel's line deltas are divided by s too (see the report).
+
+# The scale (at least 1) and the wheel's remainders per axis, in 1/4096 px (0..s-1).
+type Px is Data:
+  Px{s: U32, rx: U32, ry: U32}
+
+def px.of(+s: U32) -> Px:
+  Px{U32.max(s, 1), 0, 0}
+
+def px.scale(+p: Px) -> U32:
+  match p:
+    case Px{s, rx, ry}:
+      s
+
+# A signed number divided by d (at least 1), rounded down.
+def fdiv(+v: U32, +d: U32) -> U32:
+  pick(U32, Paint.is_neg(v), Paint.neg(((Paint.neg(v) + d - 1) / d : U32)), (v / d : U32))
+
+# One event in points, and the remainders after it.
+type Pt is Data:
+  Pt{i: In, px: Px}
+
+def pt.of(+i: In, +p: Px) -> Pt:
+  match i p:
+    case i_press{x, y, t, b, d} Px{+s, rx, ry}:
+      Pt{i_press{fdiv(x, s), fdiv(y, s), t, b, d}, Px{s, rx, ry}}
+    case i_move{x, y} Px{+s, rx, ry}:
+      Pt{i_move{fdiv(x, s), fdiv(y, s)}, Px{s, rx, ry}}
+    case i_scroll{x, y, dx, dy} Px{+s, rx, ry}:
+      +qx = (dx + rx : U32)
+      +qy = (dy + ry : U32)
+      +ox = fdiv(qx, s)
+      +oy = fdiv(qy, s)
+      Pt{i_scroll{fdiv(x, s), fdiv(y, s), ox, oy}, Px{s, (qx - ox * s : U32), (qy - oy * s : U32)}}
+    case other q:
+      Pt{other, q}
+
+def pt.in(+r: Pt) -> In:
+  match r:
+    case Pt{i, q}:
+      i
+
+def pt.px(+r: Pt) -> Px:
+  match r:
+    case Pt{i, q}:
+      q
+
+# Events as the stage reads them, in points, and the remainders after them.
+type Pts is Data:
+  Pts{ins: List<&2, In>, px: Px}
+
+def ins.points(xs: List<&2, In>, +p: Px, +acc: List<&2, In>) -> Pts:
+  match xs:
+    case Nil{}:
+      Pts{List.reverse(&2, In, acc), p}
+    case Con{+i, rest}:
+      +r = pt.of(i, p)
+      ins.points(rest, pt.px(r), pt.in(r) <> acc)
+
+def ins.of(es: List<&2, Event>) -> List<&2, In>:
+  match es:
+    case Nil{}:
+      Nil{}
+    case Con{+e, rest}:
+      in.of(e) <> ins.of(rest)
+
+# The window's events (in pixels when its scale is on) as the stage reads them, in points.
+def points(+es: List<&2, Event>, +p: Px) -> Pts:
+  ins.points(ins.of(es), p, Nil{})
 
 # ---------- The app moves the focus ----------
 

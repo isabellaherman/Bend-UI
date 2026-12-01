@@ -34,3 +34,9 @@ def L.small_wheel_steps_add_up(): {==}
 def L.cmd_return_does_not_click_a_button(): {==}
 def L.to_end_sticks_until_scrolled_away(): {==}
 def L.to_end_of_no_scroll_does_nothing(): {==}
+def L.scaled_click_hits_the_same(): {==}
+def L.scaled_hover_is_the_same(): {==}
+def L.scaled_wheel_scrolls_points(): {==}
+def L.scaled_wheel_keeps_the_remainder(): {==}
+def L.scale_one_changes_no_event(): {==}
+def L.scaled_hover_patch_is_ink_times_scale(): {==}

@@ -16,6 +16,7 @@
 #   6  scroll #7 (100 by 50, content 70): inside it, scroll #8 (100 by 40 over 60) then a box 30 tall.
 #   7  a stick scroll #7, 100 by 50 over three boxes 30 tall (content 90).
 #   8  the one-line field inside a box with key_down kd{0}.
+#   16 screen 1 with button #2 filled, another fill on hover (it paints, so it has ink).
 import Base
 import ./Web.bend as Web
 import ./FACE.bend as Face
@@ -27,6 +28,7 @@ import ./STAGE.bend as Stage
 import ./TEXT.bend as Text
 import ./LOOK.bend as Look
 import ./LOOK_CHAT.bend as LC
+import ./NATIVE.bend as Native
 
 type Ev is Data:
   go{n: U32}
@@ -116,6 +118,8 @@ def screen(+k: U32, +v: String) -> View.Node<Ev>:
       View.scroll{"div", [], sized(100, 40), 7, View.vertical{}, False{}, [field(v, 5)]}
     case 15:
       View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, True{}, boxes(pick(Nat, String.is_empty(v), 3n, 4n), 30)}
+    case 16:
+      col([btn(1, 1), View.mark{2, View.el{"button", [Web.on{Web.click{go{2}}}], View.look([View.width{View.fix{100}}, View.height{View.fix{20}}], [View.bg{15790320}], [], [View.on_hover{[View.bg{14737632}], []}]), []}}])
     case _:
       View.el{"div", [Web.on{Web.key_down{kd{0}}}], View.look([], [], [], []), [field(v, 1)]}
 
@@ -466,3 +470,76 @@ law to_end_sticks_until_scrolled_away:
 # LAW: `to_end` of an id that is no scroll on the screen changes nothing.
 law to_end_of_no_scroll_does_nothing:
   {Stage.rev(Ev, Stage.to_end(Ev, stage(play(F(), 15, "", [])), 99)) == Stage.rev(Ev, stage(play(F(), 15, "", []))) : U32}
+
+# ---------- The display's scale ----------
+#
+# At scale s the screen is laid out in points and painted in pixels, and the window's events come in
+# pixels: the shell turns them into points where they enter (STAGE.bend's `points`, here on the
+# stage's own events: `pxs`). The script is played as above, laid out at s.
+
+def lay.at(+ff: Face.Fonts, +k: U32, +s: Stage.Stage<Ev>, +v: String, +sc: U32) -> Layout.Out<Ev>:
+  Layout.layout(~U32, ~Ev, ~parts, 0, screen(k, v), View.pen0(), Layout.env.scaled(Stage.env(Ev, s, ff, 400, 300, Layout.colors.light()), sc), Layout.cache0(Ev))
+
+def see.at(+ff: Face.Fonts, +k: U32, +s: Stage.Stage<Ev>, +v: String, +sc: U32) -> Seen:
+  +s1 = Stage.sync(Ev, s, Some{fld(k, v)})
+  +out = lay.at(ff, k, s1, v, sc)
+  +s2 = Stage.took(Ev, s1, out)
+  +out2 = lay.at(ff, k, s2, v, sc)
+  +s3 = Stage.took(Ev, s2, out2)
+  pick(Seen, U32.is_eq(Stage.rev(Ev, s1), Stage.rev(Ev, s2)), Seen{s2, out}, Seen{s3, out2})
+
+def step.at(+ff: Face.Fonts, +k: U32, +sc: U32, +sim: Sim, +e: Stage.In) -> Sim:
+  match sim:
+    case Sim{+s, +t, +v}:
+      step.on(see.at(ff, k, s, v, sc), t, v, e, U32.is_eq(k, 9))
+
+def play.at.go(+ff: Face.Fonts, +k: U32, +sc: U32, es: List<&2, Stage.In>, +sim: Sim) -> Sim:
+  match es:
+    case Nil{}:
+      sim
+    case Con{+e, rest}:
+      play.at.go(ff, k, sc, rest, step.at(ff, k, sc, sim, e))
+
+def pts.ins(+p: Stage.Pts) -> List<&2, Stage.In>:
+  match p:
+    case Stage.Pts{xs, q}:
+      xs
+
+# Events in pixels at scale sc, as the shell hands them to the stage: in points.
+def pxs(+es: List<&2, Stage.In>, +sc: U32) -> List<&2, Stage.In>:
+  pts.ins(Stage.ins.points(es, Stage.px.of(sc), Nil{}))
+
+# The script (in pixels) played on screen k laid out at scale sc.
+def play.at(+ff: Face.Fonts, +k: U32, +v: String, +sc: U32, +es: List<&2, Stage.In>) -> Sim:
+  play.at.go(ff, k, sc, pxs(es, sc), Sim{Stage.stage0(Ev), [], v})
+
+# LAW: at scale 2 a click at pixel (2x, 2y) hits what a click at point (x, y) hits at scale 1, and so
+# does one at (2x+1, 2y+1) (the same point's pixels); pixel (20, 41) is point (10, 20): button #2.
+law scaled_click_hits_the_same:
+  {[told(play.at(F(), 1, "", 2, click(20, 10, 1000))), told(play.at(F(), 1, "", 2, click(21, 51, 1000))), told(play.at(F(), 1, "", 2, click(20, 41, 1000)))] == [told(play(F(), 1, "", click(10, 5, 1000))), told(play(F(), 1, "", click(10, 25, 1000))), told(play(F(), 1, "", click(10, 20, 1000)))] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# LAW: at scale 2 the hover under pixel (2x, 2y) is the one under point (x, y) at scale 1.
+law scaled_hover_is_the_same:
+  {[Stage.hover(Ev, stage(play.at(F(), 1, "", 2, [move(20, 50)]))), Stage.hover(Ev, stage(play.at(F(), 1, "", 2, [move(20, 39)]))), Stage.hover(Ev, stage(play.at(F(), 2, "", 2, [move(160, 70)])))] == [Stage.hover(Ev, stage(play(F(), 1, "", [move(10, 25)]))), Stage.hover(Ev, stage(play(F(), 1, "", [move(10, 19)]))), Stage.hover(Ev, stage(play(F(), 2, "", [move(80, 35)])))] : List<&2, U32>}
+
+# LAW: at scale 2 a wheel delta of d pixels scrolls d/2 points (60 px: 30 points, as 30 px at scale
+# 1), with the fractions kept: three steps of 1 px are 1.5 points (1 whole), four are 2.
+law scaled_wheel_scrolls_points:
+  {[y.of(play.at(F(), 13, "", 2, [wheel(20, 20, Paint.neg(60))]), 7), y.of(play(F(), 13, "", [wheel(10, 10, Paint.neg(30))]), 7), y.of(play.at(F(), 13, "", 2, [wheel(20, 20, Paint.neg(1)), wheel(20, 20, Paint.neg(1)), wheel(20, 20, Paint.neg(1))]), 7), y.of(play.at(F(), 13, "", 2, [wheel(20, 20, Paint.neg(1)), wheel(20, 20, Paint.neg(1)), wheel(20, 20, Paint.neg(1)), wheel(20, 20, Paint.neg(1))]), 7)] == [30, 30, 1, 2] : List<&2, U32>}
+
+# LAW: nothing of a delta is lost in the division: three deltas of -1/4096 px at scale 2 are
+# -1, 0, -1 4096ths of a point, and 1/4096 px is kept for the next one (-3 = 2 x -2 + 1).
+law scaled_wheel_keeps_the_remainder:
+  {Stage.ins.points([Stage.i_scroll{0, 0, 0, Paint.neg(1)}, Stage.i_scroll{0, 0, 0, Paint.neg(1)}, Stage.i_scroll{0, 0, 0, Paint.neg(1)}], Stage.px.of(2), Nil{}) == Stage.Pts{[Stage.i_scroll{0, 0, 0, Paint.neg(1)}, Stage.i_scroll{0, 0, 0, 0}, Stage.i_scroll{0, 0, 0, Paint.neg(1)}], Stage.Px{2, 0, 1}} : Stage.Pts}
+
+# LAW: at scale 1 every event passes unchanged and nothing is kept.
+law scale_one_changes_no_event:
+  {Stage.ins.points([down(10, 5, 1000), move(3, 4), Stage.i_scroll{1, 2, Paint.neg(1229), 7}, key(9), Stage.i_leave{}], Stage.px.of(1), Nil{}) == Stage.Pts{[down(10, 5, 1000), move(3, 4), Stage.i_scroll{1, 2, Paint.neg(1229), 7}, key(9), Stage.i_leave{}], Stage.Px{1, 0, 0}} : Stage.Pts}
+
+def laid.at(+sim: Sim, +k: U32, +sc: U32) -> Layout.Laid<Ev>:
+  Layout.out.laid(Ev, lay.at(F(), k, stage(sim), "", sc))
+
+# LAW: at scale 2 the pixels a hover moving onto screen 16's button #2 repaints (NATIVE's `states.area`, what the
+# shell patches) are its ink (0, 20, 100, 20 points) times 2; at scale 1 the ink itself.
+law scaled_hover_patch_is_ink_times_scale:
+  {[Native.states.area(Ev, 0, 2, 0, 0, 0, 0, laid.at(play.at(F(), 16, "", 2, []), 16, 2), laid.at(play.at(F(), 16, "", 2, [move(20, 50)]), 16, 2), 2), Native.states.area(Ev, 0, 2, 0, 0, 0, 0, laid.at(play(F(), 16, "", []), 16, 1), laid.at(play(F(), 16, "", [move(10, 25)]), 16, 1), 1)] == [Paint.Area{0, 40, 200, 40}, Paint.Area{0, 20, 100, 20}] : List<&2, Paint.Area>}
