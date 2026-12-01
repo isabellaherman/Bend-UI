@@ -545,3 +545,14 @@ def h_of.ld(+n: View.Node<Ev>) -> U32:
 # LAW: a rule's field of three lines is taller than one of one line (it grows with its lines).
 law rule_text_grows:
   {(h_of.ld(Kit.mark(Ev, 7, K.rule_text_on(Ev, Look.light{}, "e", "a\nb\nc", "Edit", 3, typing{""}, go{}))) > h_of.ld(Kit.mark(Ev, 7, K.rule_input_on(Ev, Look.light{}, "e", "a", "", "Edit", typing{""}, go{}))) : U32) == True{} : Bool}
+
+# LAW: a switch: a button with role="switch" and aria-checked, its knob inside, sending its message.
+law switch_markup:
+  {(draw(K.switch_on(Ev, Look.light{}, 0, "Pause or resume Digest", True{}, go{})), draw(K.switch_on(Ev, Look.light{}, 0, "x", False{}, go{})))
+    == (node("button", [at("class", "switch"), at("type", "button"), at("role", "switch"), at("aria-checked", "true"), at("aria-label", "Pause or resume Digest"), Web.on{Web.click{go{}}}], [node("span", [at("class", "switch__knob")], [])]),
+        node("button", [at("class", "switch"), at("type", "button"), at("role", "switch"), at("aria-checked", "false"), at("aria-label", "x"), Web.on{Web.click{go{}}}], [node("span", [at("class", "switch__knob")], [])])) : Web.HTML<Ev> & Web.HTML<Ev>}
+
+# LAW: the switch's look: a 32 by 18 pill, its knob at the end in the accent when on, at the start in
+# border-strong when off; the knob 14 round.
+law switch_look:
+  {(LC.switch_w(), LC.switch_h(), (LC.switch_h() - 2 * LC.switch_pad() : U32)) == (32, 18, 14) : U32 & U32 & U32}

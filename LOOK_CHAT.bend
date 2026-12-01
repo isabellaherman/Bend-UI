@@ -716,3 +716,26 @@ def row_top(+top: U32) -> View.Look:
 # `.side__body` taking the bar's height (its foot, the person, at the bar's bottom).
 def side_body() -> View.Look:
   View.look([View.gap{T.space_hairline()}, View.height{View.fill{1}}, block(), View.align{View.stretch{}}], [], [], [])
+
+# ---------- A switch (routines) ----------
+
+# `.switch` (a button with role="switch"): a pill switch_w by switch_h, switch_pad in, its knob at the
+# end when on (accent) and at the start when off (border-strong). Written here: the web kit has no
+# switch; its sizes follow the toggle's small button.
+def switch_w() -> U32:
+  32
+
+def switch_h() -> U32:
+  18
+
+def switch_pad() -> U32:
+  2
+
+def switch_track(+th: Look.Theme, +on: Bool) -> View.Look:
+  View.look([View.dir{View.row{}}, View.width{View.fix{switch_w()}}, View.height{View.fix{switch_h()}}, View.pad{switch_pad(), switch_pad(), switch_pad(), switch_pad()}, View.align{View.center{}}, View.justify{pick(View.Justify, on, View.pack_end{}, View.pack_start{})}],
+    [View.bg{pick(U32, on, col(th, Look.c_accent{}), col(th, Look.c_border_strong{}))}, View.radius{T.radius_full()}], [], [])
+
+# `.switch__knob`: a circle filling the track's height, in the accent's foreground (on) or the surface.
+def switch_knob(+th: Look.Theme, +on: Bool) -> View.Look:
+  View.look([View.width{View.fix{(switch_h() - 2 * switch_pad() : U32)}}, View.height{View.fix{(switch_h() - 2 * switch_pad() : U32)}}],
+    [View.bg{pick(U32, on, col(th, Look.c_accent_fg{}), col(th, Look.c_surface{}))}, View.radius{T.radius_full()}], [], [])

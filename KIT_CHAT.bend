@@ -1109,3 +1109,29 @@ def filled(-Ev: Data, +n: View.Node<Ev>) -> View.Node<Ev>:
 # the buttons with it.
 def rule_edit_on(-Ev: Data, +th: Look.Theme, +field: View.Node<Ev>, +buttons: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
   el(Ev, "div", "outline__row", LC.outline_row(), [filled(Ev, field), Kit.relay(Ev, [View.width{View.hug{}}], el(Ev, "div", "turn__actions", LC.actions(), buttons))])
+
+# ---------- Routines ----------
+
+# A switch: <button class="switch" type="button" role="switch" aria-checked=ON aria-label=LABEL>
+# <span class="switch__knob"></span></button>, marked by the caller's id, sending `msg` on a click.
+# Written here: the kit had no switch (Kit.toggle is a pressed button with a label); the documentation
+# asks for "the switch on the row".
+def switch_on(-Ev: Data, +th: Look.Theme, +id: U32, +label: String, +on: Bool, +msg: Ev) -> View.Node<Ev>:
+  mk(Ev, id, View.el{"button", [Web.attr{"class", "switch"}, Web.attr{"type", "button"}, Web.attr{"role", "switch"}, Web.attr{"aria-checked", Ui.bool_text(on)}, Web.attr{"aria-label", label}, Web.on{Web.click{msg}}], LC.switch_track(th, on),
+    [View.el{"span", [Web.attr{"class", "switch__knob"}], LC.switch_knob(th, on), []}]})
+
+# A routine in the Details' list: <div class="outline__row"><button class="btn btn--plain routine"
+# type="button"><span class="item-title">NAME</span><span class="detail">WORDS</span></button>
+# (the switch)</div>. The name and "when it runs, or Paused" open the routine (`open_msg`, marked
+# `open_id`, taking the row's room); the switch pauses or resumes it (`switch_msg`, marked `switch_id`).
+def routine_row_on(-Ev: Data, +th: Look.Theme, +open_id: U32, +switch_id: U32, +name: String, +words: String, +on: Bool, +switch_label: String, +open_msg: Ev, +switch_msg: Ev) -> View.Node<Ev>:
+  el(Ev, "div", "outline__row", LC.outline_row(), [
+    mk(Ev, open_id, Kit.relay(Ev, [View.width{View.fill{1}}, View.dir{View.col{}}, View.align{View.start{}}, View.gap{T.space_hairline()}],
+      Kit.button_with_on(Ev, th, [Ui.btn_plain{}], "routine", [Web.attr{"type", "button"}, Web.on{Web.click{open_msg}}], [Kit.says_on(Ev, th, "span", "item-title", name), Kit.says_on(Ev, th, "span", "detail", words)]))),
+    switch_on(Ev, th, switch_id, switch_label, on, switch_msg)])
+
+# A run of a routine in the chat: a flat row that opens (`more_with_on`), its line the calendar icon,
+# TITLE (the routine) and SUB (the kind of run) in the quiet tool look, and BODY (the instruction)
+# under it when open. Written here: what a run looks like in chat is not documented.
+def run_line_on(-Ev: Data, +th: Look.Theme, +open: Bool, +msg: Ev, +title: String, +sub: String, +body: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  more_with_on(Ev, th, True{}, open, Some{msg}, line_on(Ev, th, "span", [tool_icon_on(Ev, th, "calendar"), kind_on(Ev, th, title), what_on(Ev, th, False{}, sub)]), body)

@@ -73,3 +73,5 @@ def L.ask_plain_dot(): {==}
 def L.closed_line_markup(): {==}
 def L.rule_text_markup(): {==}
 def L.rule_text_grows(): {==}
+def L.switch_markup(): {==}
+def L.switch_look(): {==}
