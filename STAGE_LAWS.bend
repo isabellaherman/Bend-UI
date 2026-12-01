@@ -1,0 +1,417 @@
+# Laws of the input stage (STAGE.bend) on small screens laid out with FACE.bend's law fonts in a 400
+# by 300 window. A law plays a list of window events the way the shell does: before each event the
+# focused field is synced with the value the app holds (the app here takes every typed value), the
+# screen is laid out with the stage's environment and the stage takes what the layout answered; then
+# the event is fed. It compares the messages told (in order) or what the stage holds after.
+#
+# The screens (`screen(k, value)`), boxes as (x, y, w, h):
+#   1  two buttons in a column: mark #1 (0, 0, 100, 20) clicks go{1}, mark #2 (0, 20, 100, 20) clicks
+#      go{2} and double-clicks dbl{2}.
+#   2  mark #3 (0, 0, 100, 30), a button with no id (0, 30, 100, 20) clicking go{9}, and a layer below
+#      mark #3, 60 by 40: it covers (0, 30)..(60, 70).
+#   3  a one-line field #5 (0, 0, 100, 20) holding the value (input typed{""}, change chg{""},
+#      key_down kd{5}), then buttons #1 and #2 (0, 20) and (0, 40).
+#   4  the same field with 3 lines (0, 0, 100, 60), enterkeyhint="send" (as the shell would read it).
+#   5  the field of 3 lines without it.
+#   6  scroll #7 (100 by 50, content 70): inside it, scroll #8 (100 by 40 over 60) then a box 30 tall.
+#   7  a stick scroll #7, 100 by 50 over three boxes 30 tall (content 90).
+#   8  the one-line field inside a box with key_down kd{0}.
+import Base
+import ./Web.bend as Web
+import ./FACE.bend as Face
+import ./VIEW.bend as View
+import ./IMAP.bend as IMap
+import ./PAINT.bend as Paint
+import ./LAYOUT.bend as Layout
+import ./STAGE.bend as Stage
+import ./TEXT.bend as Text
+import ./LOOK.bend as Look
+import ./LOOK_CHAT.bend as LC
+
+type Ev is Data:
+  go{n: U32}
+  dbl{n: U32}
+  kd{n: U32}
+  typed{v: String}
+  chg{v: String}
+
+def pick(-A: Data, c: Bool, +a: A, +b: A) -> A:
+  match c:
+    case True{}:
+      a
+    case False{}:
+      b
+
+def F() -> Face.Fonts:
+  Face.law_fonts()
+
+def sized(+w: U32, +h: U32) -> View.Look:
+  View.look([View.width{View.fix{w}}, View.height{View.fix{h}}], [], [], [])
+
+def btn(+id: U32, +n: U32) -> View.Node<Ev>:
+  View.mark{id, View.el{"button", [Web.on{Web.click{go{n}}}], sized(100, 20), []}}
+
+def btn2() -> View.Node<Ev>:
+  View.mark{2, View.el{"button", [Web.on{Web.click{go{2}}}, Web.on{Web.double_click{dbl{2}}}], sized(100, 20), []}}
+
+def col(+kids: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  View.el{"div", [], View.look([], [], [], []), kids}
+
+def field(+v: String, +lines: U32) -> View.Node<Ev>:
+  View.field{"input", [Web.on{Web.input{typed{""}}}, Web.on{Web.change{chg{""}}}, Web.on{Web.key_down{kd{5}}}], sized(100, (lines * 20 : U32)), 5, v, "", lines}
+
+def boxes(+n: Nat, +h: U32) -> List<&2, View.Node<Ev>>:
+  match n:
+    case 0n:
+      []
+    case 1n+m:
+      View.el{"i", [], sized(100, h), []} <> boxes(m, h)
+
+def clicky(+id: U32, +w: U32, +h: U32, +kids: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  View.mark{id, View.el{"button", [Web.on{Web.click{go{id}}}], sized(w, h), kids}}
+
+# The four trees where position and ancestry part: a small button #2 over a big one #1 in a stack #3
+# (0, 0, 100, 50); a child #5 (100 wide) wider than its parent #4 (60 by 20, at y 50); a button #8 half
+# clipped by its scroll #6 (100 by 30 at y 70, a filler 20 tall before it), inside a box #9; an opener
+# #10 (y 100) in a box #12 whose layer below #10 holds an item #11 (y 120).
+def trees.stack() -> View.Node<Ev>:
+  View.mark{3, View.el{"div", [Web.on{Web.click{go{3}}}], View.look([View.dir{View.stack{}}, View.width{View.fix{100}}, View.height{View.fix{50}}], [], [], []), [clicky(1, 100, 50, []), clicky(2, 40, 20, [])]}}
+
+def trees.over() -> View.Node<Ev>:
+  clicky(4, 60, 20, [clicky(5, 100, 20, [])])
+
+def trees.clip() -> View.Node<Ev>:
+  View.mark{9, View.el{"div", [Web.on{Web.click{go{9}}}], View.look([], [], [], []), [View.scroll{"div", [], sized(100, 30), 6, View.vertical{}, False{}, [View.el{"i", [], sized(100, 20), []}, clicky(8, 100, 20, [])]}]}}
+
+def trees.menu() -> View.Node<Ev>:
+  View.mark{12, View.el{"div", [Web.on{Web.click{go{12}}}], View.look([], [], [], []), [clicky(10, 100, 20, []), View.layer{1, View.below{10, View.start{}, 0}, clicky(11, 100, 20, [])}]}}
+
+def screen(+k: U32, +v: String) -> View.Node<Ev>:
+  match k:
+    case 1:
+      col([btn(1, 1), btn2()])
+    case 2:
+      col([View.mark{3, View.el{"m", [], sized(100, 30), []}}, View.el{"button", [Web.on{Web.click{go{9}}}], sized(100, 20), []}, View.layer{1, View.below{3, View.start{}, 0}, View.el{"i", [], sized(60, 40), []}}])
+    case 3:
+      col([field(v, 1), btn(1, 1), btn(2, 2)])
+    case 4:
+      col([field(v, 3)])
+    case 5:
+      col([field(v, 3)])
+    case 6:
+      View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, False{}, [View.scroll{"div", [], sized(100, 40), 8, View.vertical{}, False{}, boxes(2n, 30)}, View.el{"i", [], sized(100, 30), []}]}
+    case 7:
+      View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, True{}, boxes(3n, 30)}
+    case 9:
+      col([field(v, 1), btn(1, 1), btn(2, 2)])
+    case 10:
+      col([trees.stack(), trees.over(), trees.clip(), trees.menu()])
+    case 11:
+      View.scroll{"div", [], sized(100, 40), 7, View.vertical{}, False{}, [btn(21, 21), btn(22, 22), btn(23, 23), btn(24, 24)]}
+    case 12:
+      col([View.scroll{"div", [], sized(100, 30), 7, View.vertical{}, False{}, [field(v, 1), View.el{"i", [], sized(100, 60), []}]}])
+    case 13:
+      View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, False{}, boxes(5n, 30)}
+    case _:
+      View.el{"div", [Web.on{Web.key_down{kd{0}}}], View.look([], [], [], []), [field(v, 1)]}
+
+def fld(+k: U32, +v: String) -> Stage.Fld:
+  Stage.Fld{v, pick(U32, U32.is_eq(k, 4) || U32.is_eq(k, 5), 3, 1), U32.is_eq(k, 4)}
+
+def parts(+s: U32, +k: U32) -> View.Node<Ev>:
+  View.text{"part"}
+
+def lay(+ff: Face.Fonts, +k: U32, +s: Stage.Stage<Ev>, +v: String) -> Layout.Out<Ev>:
+  Layout.layout(~U32, ~Ev, ~parts, 0, screen(k, v), View.pen0(), Stage.env(Ev, s, ff, 400, 300, Layout.colors.light()), Layout.cache0(Ev))
+
+# The state of a played script: the stage, every message told so far, the value the app holds.
+type Sim is Data:
+  Sim{s: Stage.Stage<Ev>, told: List<&2, Stage.Told<Ev>>, v: String}
+
+def cat(xs: List<&2, Stage.Told<Ev>>, +ys: List<&2, Stage.Told<Ev>>) -> List<&2, Stage.Told<Ev>>:
+  match xs:
+    case Nil{}:
+      ys
+    case Con{x, rest}:
+      x <> cat(rest, ys)
+
+# The app takes every value an input hands over.
+def adopt(ts: List<&2, Stage.Told<Ev>>, +v: String) -> String:
+  match ts:
+    case Nil{}:
+      v
+    case Con{Stage.Told{typed{x}, Some{Web.typed{+t}}}, rest}:
+      adopt(rest, t)
+    case Con{t, rest}:
+      adopt(rest, v)
+
+def after(+f: Stage.Fed<Ev>, +t: List<&2, Stage.Told<Ev>>, +v: String, +refuse: Bool) -> Sim:
+  match f:
+    case Stage.Fed{+s, +nt, w, c}:
+      Sim{s, cat(t, nt), pick(String, refuse, v, adopt(nt, v))}
+
+# The stage synced with the app's value and laid out: the screen and the stage that took it.
+type Seen is Data:
+  Seen{s: Stage.Stage<Ev>, out: Layout.Out<Ev>}
+
+# As the shell does: sync, lay out, take what the layout answered, and lay out again (twice at most)
+# while that moved what is drawn (a scroll first seen is stuck, a caret kept inside its value).
+def see(+ff: Face.Fonts, +k: U32, +s: Stage.Stage<Ev>, +v: String) -> Seen:
+  +s1 = Stage.sync(Ev, s, Some{fld(k, v)})
+  +out = lay(ff, k, s1, v)
+  +s2 = Stage.took(Ev, s1, out)
+  +out2 = lay(ff, k, s2, v)
+  +s3 = Stage.took(Ev, s2, out2)
+  pick(Seen, U32.is_eq(Stage.rev(Ev, s1), Stage.rev(Ev, s2)), Seen{s2, out}, Seen{s3, out2})
+
+def step.on(+seen: Seen, +t: List<&2, Stage.Told<Ev>>, +v: String, +e: Stage.In, +refuse: Bool) -> Sim:
+  match seen:
+    case Seen{+s, +out}:
+      after(Stage.feed.in(Ev, s, out, e), t, v, refuse)
+
+def step(+ff: Face.Fonts, +k: U32, +sim: Sim, +e: Stage.In) -> Sim:
+  match sim:
+    case Sim{+s, +t, +v}:
+      step.on(see(ff, k, s, v), t, v, e, U32.is_eq(k, 9))
+
+def play.go(+ff: Face.Fonts, +k: U32, es: List<&2, Stage.In>, +sim: Sim) -> Sim:
+  match es:
+    case Nil{}:
+      sim
+    case Con{+e, rest}:
+      play.go(ff, k, rest, step(ff, k, sim, e))
+
+# The script played on screen k from a fresh stage holding value v, then laid out once more.
+def seen.s(+x: Seen) -> Stage.Stage<Ev>:
+  match x:
+    case Seen{s, out}:
+      s
+
+def fin(+ff: Face.Fonts, +k: U32, +sim: Sim) -> Sim:
+  match sim:
+    case Sim{+s, +t, +v}:
+      Sim{seen.s(see(ff, k, s, v)), t, v}
+
+def play(+ff: Face.Fonts, +k: U32, +v: String, +es: List<&2, Stage.In>) -> Sim:
+  fin(ff, k, play.go(ff, k, es, Sim{Stage.stage0(Ev), [], v}))
+
+def told(+sim: Sim) -> List<&2, Stage.Told<Ev>>:
+  match sim:
+    case Sim{s, t, v}:
+      t
+
+def stage(+sim: Sim) -> Stage.Stage<Ev>:
+  match sim:
+    case Sim{s, t, v}:
+      s
+
+def value(+sim: Sim) -> String:
+  match sim:
+    case Sim{s, t, v}:
+      v
+
+# Two numbers.
+type P2 is Data:
+  P2{a: U32, b: U32}
+
+def focus(+sim: Sim) -> P2:
+  P2{Stage.focused(Ev, stage(sim)), Stage.shown(Ev, stage(sim))}
+
+def y.of(+sim: Sim, +id: U32) -> U32:
+  Layout.scroll.y(Stage.scrolled(Ev, stage(sim), id))
+
+# The caret and the anchor of the focused field.
+def sel(+sim: Sim) -> P2:
+  P2{Stage.caret(Ev, stage(sim)), Stage.anchor(Ev, stage(sim))}
+
+# Screen 6's inner and outer offsets.
+def ys(+sim: Sim) -> P2:
+  P2{y.of(sim, 8), y.of(sim, 7)}
+
+def down(+x: U32, +y: U32, +t: U32) -> Stage.In:
+  Stage.i_press{x, y, t, 0, True{}}
+
+def up(+x: U32, +y: U32, +t: U32) -> Stage.In:
+  Stage.i_press{x, y, t, 0, False{}}
+
+def click(+x: U32, +y: U32, +t: U32) -> List<&2, Stage.In>:
+  [down(x, y, t), up(x, y, t)]
+
+def move(+x: U32, +y: U32) -> Stage.In:
+  Stage.i_move{x, y}
+
+def key(+c: U32) -> Stage.In:
+  Stage.i_key{c, True{}}
+
+def key_up(+c: U32) -> Stage.In:
+  Stage.i_key{c, False{}}
+
+def text(+t: String) -> Stage.In:
+  Stage.i_text{t}
+
+def wheel(+x: U32, +y: U32, +dy: U32) -> Stage.In:
+  Stage.i_scroll{x, y, 0, (dy * 64 : U32)}
+
+def cat3(xs: List<&2, Stage.In>, +ys: List<&2, Stage.In>) -> List<&2, Stage.In>:
+  match xs:
+    case Nil{}:
+      ys
+    case Con{x, rest}:
+      x <> cat3(rest, ys)
+
+def all_within(xs: List<&2, U32>, +m: U32) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case Con{x, rest}:
+      (x <= m : U32) && all_within(rest, m)
+
+def none() -> Maybe<&2, Web.Input>:
+  None{}
+
+def k(+name: String, +mods: U32, +code: U32) -> Maybe<&2, Web.Input>:
+  Some{Web.key{name, mods, code}}
+
+def tv(+v: String) -> Maybe<&2, Web.Input>:
+  Some{Web.typed{v}}
+
+# ---------- Clicks ----------
+
+# LAW: down and up on the same node clicks it; down on one and up on another clicks nothing.
+law click_needs_down_and_up_on_the_same_node:
+  {[told(play(F(), 1, "", click(10, 5, 1000))), told(play(F(), 1, "", [down(10, 5, 1000), up(10, 25, 1000)]))] == [[Stage.Told{go{1}, none()}], []] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# LAW: dragging off a node before the up cancels its click; the press is the id under the down until
+# the up, wherever the pointer went.
+law drag_off_cancels:
+  {(told(play(F(), 1, "", [down(10, 5, 1000), move(10, 25), up(10, 25, 1200)])), Stage.press(Ev, stage(play(F(), 1, "", [down(10, 5, 1000), move(10, 25)])))) == ([], 1) : List<&2, Stage.Told<Ev>> & U32}
+
+# LAW: a node behind a layer's box is not clicked; beside the layer it is.
+law a_layer_covers_what_is_behind_it:
+  {[told(play(F(), 2, "", click(10, 35, 1000))), told(play(F(), 2, "", click(80, 35, 1000)))] == [[], [Stage.Told{go{9}, none()}]] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# LAW: only the main button clicks.
+law only_the_main_button_clicks:
+  {told(play(F(), 1, "", [Stage.i_press{10, 5, 1000, 2, True{}}, Stage.i_press{10, 5, 1000, 2, False{}}])) == [] : List<&2, Stage.Told<Ev>>}
+
+# LAW: the second click of a series (same node, within 500 ms and 4 px) also double-clicks, after its
+# click; 600 ms later it is a new series.
+law double_click_timing:
+  {[told(play(F(), 1, "", [down(10, 25, 1000), up(10, 25, 1050), down(12, 27, 1300), up(12, 27, 1350)])), told(play(F(), 1, "", [down(10, 25, 1000), up(10, 25, 1050), down(10, 25, 1600), up(10, 25, 1650)]))] == [[Stage.Told{go{2}, none()}, Stage.Told{go{2}, none()}, Stage.Told{dbl{2}, none()}], [Stage.Told{go{2}, none()}, Stage.Told{go{2}, none()}]] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# ---------- Hover ----------
+
+# LAW: the hover is the front-most id under the pointer; leaving the window clears it; a node with no
+# id shows none (screen 2's button).
+law hover_follows_the_pointer:
+  {[Stage.hover(Ev, stage(play(F(), 1, "", [move(10, 25)]))), Stage.hover(Ev, stage(play(F(), 1, "", [move(10, 25), Stage.i_leave{}]))), Stage.hover(Ev, stage(play(F(), 2, "", [move(80, 35)]))), Stage.hover(Ev, stage(play(F(), 2, "", [move(80, 10)])))] == [2, 0, 0, 3] : List<&2, U32>}
+
+# ---------- Focus ----------
+
+# LAW: Tab walks the focus order (field #5, #1, #2) and wraps; Shift+Tab (the back tab, 25) from
+# nothing goes to the last.
+law tab_order_wraps:
+  {[focus(play(F(), 3, "ab", [key(9)])), focus(play(F(), 3, "ab", [key(9), key(9)])), focus(play(F(), 3, "ab", [key(9), key(9), key(9)])), focus(play(F(), 3, "ab", [key(9), key(9), key(9), key(9)])), focus(play(F(), 3, "ab", [key(25)]))] == [P2{5, 5}, P2{1, 1}, P2{2, 2}, P2{5, 5}, P2{2, 2}] : List<&2, P2>}
+
+# LAW: a click on a button focuses it without showing it; Tab from there shows the focus; a click on
+# nothing focusable clears the focus.
+law mouse_focus_is_not_shown:
+  {[focus(play(F(), 3, "ab", click(10, 25, 1000))), focus(play(F(), 3, "ab", cat3(click(10, 25, 1000), [key(9)]))), focus(play(F(), 3, "ab", cat3(click(10, 25, 1000), click(200, 200, 2000))))] == [P2{1, 0}, P2{2, 2}, P2{0, 0}] : List<&2, P2>}
+
+# LAW: Return and Space on a focused button click it (the Tab that left the field was the field's
+# key_down; the button has none; Space clicks when it comes up); Return in a one-line field does not
+# click.
+law return_and_space_click:
+  {[told(play(F(), 3, "ab", [key(9), key(9), key(13), key(32), key_up(32)])), told(play(F(), 3, "ab", [key(9), key(13)]))] == [[Stage.Told{kd{5}, k("tab", 0, 9)}, Stage.Told{go{1}, none()}, Stage.Told{go{1}, none()}], [Stage.Told{kd{5}, k("enter", 0, 13)}]] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# ---------- Fields ----------
+
+# LAW: typed text reaches the app as the field's input with the WHOLE value (after its key_down);
+# a click places the caret (at the end here); Tab into a field selects its text.
+law typed_text_gives_the_whole_value:
+  {[told(play(F(), 3, "ab", cat3(click(90, 10, 1000), [key(99), text("c")]))), told(play(F(), 3, "ab", [key(9), key(120), text("x")]))] == [[Stage.Told{kd{5}, k("c", 0, 67)}, Stage.Told{typed{""}, tv("abc")}], [Stage.Told{kd{5}, k("x", 0, 88)}, Stage.Told{typed{""}, tv("x")}]] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# LAW: Return in a one-line field inserts nothing and sends its change when the value changed since
+# the focus; leaving the field changed sends it too.
+law one_line_return_commits:
+  {[told(play(F(), 3, "ab", [key(9), key(13)])), told(play(F(), 3, "ab", cat3(click(90, 10, 1000), [text("c"), key(13)]))), told(play(F(), 3, "ab", cat3(click(90, 10, 1000), [text("c"), key(9)])))] == [[Stage.Told{kd{5}, k("enter", 0, 13)}], [Stage.Told{typed{""}, tv("abc")}, Stage.Told{kd{5}, k("enter", 0, 13)}, Stage.Told{chg{""}, tv("abc")}], [Stage.Told{typed{""}, tv("abc")}, Stage.Told{kd{5}, k("tab", 0, 9)}, Stage.Told{chg{""}, tv("abc")}]] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# LAW: with enterkeyhint="send", Return and Cmd+Return insert nothing (the app gets the key_down) and
+# Shift+Return inserts a newline (after Shift's own key_down).
+law send_field_return_rules:
+  {[value(play(F(), 4, "ab", [key(9), key(13)])), value(play(F(), 4, "ab", [key(9), key(65591), key(13)])), value(play(F(), 4, "ab", [key(9), key(63235), key(65592), key(13)]))] == ["ab", "ab", "ab\n"] : List<&2, String>}
+
+# LAW: without it, Return inserts a newline (replacing the selection Tab made); Cmd+Return does not.
+law plain_field_return_inserts:
+  {[told(play(F(), 5, "ab", [key(9), key(63235), key(13)])), told(play(F(), 5, "ab", [key(9), key(65591), key(13)]))] == [[Stage.Told{kd{5}, k("arrowright", 0, 39)}, Stage.Told{kd{5}, k("enter", 0, 13)}, Stage.Told{typed{""}, tv("ab\n")}], [Stage.Told{kd{5}, k("meta", 1, 91)}, Stage.Told{kd{5}, k("enter", 1, 13)}]] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# LAW: a key in a field reaches its key_down, then the key_down of the box around it.
+law key_down_reaches_around:
+  {told(play(F(), 8, "", [key(9), key(27)])) == [Stage.Told{kd{5}, k("escape", 0, 27)}, Stage.Told{kd{0}, k("escape", 0, 27)}] : List<&2, Stage.Told<Ev>>}
+
+# LAW: a double click in a field selects a word, a triple click the paragraph; the second needs the
+# first within 500 ms.
+law clicks_select_in_a_field:
+  {[sel(play(F(), 3, "ab cd", cat3(click(10, 10, 1000), click(10, 10, 1100)))), sel(play(F(), 3, "ab cd", cat3(click(10, 10, 1000), cat3(click(10, 10, 1100), click(10, 10, 1200))))), sel(play(F(), 3, "ab cd", cat3(click(10, 10, 1000), click(10, 10, 1700))))] == [P2{2, 0}, P2{5, 0}, P2{1, 1}] : List<&2, P2>}
+
+# ---------- Scrolls ----------
+
+# LAW: the wheel moves the innermost scroll under the pointer that can move that way; at its end, the
+# next one out (inner #8 20 px down, then outer #7).
+law scroll_chains_at_an_end:
+  {[ys(play(F(), 6, "", [wheel(10, 10, Paint.neg(100))])), ys(play(F(), 6, "", [wheel(10, 10, Paint.neg(100)), wheel(10, 10, Paint.neg(100))]))] == [P2{20, 0}, P2{20, 20}] : List<&2, P2>}
+
+# LAW: a stick scroll opens at its end, stuck; scrolled away it is not stuck; back at the end, stuck.
+law stick_scroll_sticks_and_unsticks:
+  {[Stage.scrolled(Ev, stage(play(F(), 7, "", [])), 7), Stage.scrolled(Ev, stage(play(F(), 7, "", [wheel(10, 10, 10)])), 7), Stage.scrolled(Ev, stage(play(F(), 7, "", [wheel(10, 10, 10), wheel(10, 10, Paint.neg(10))])), 7)] == [Layout.Scrolled{0, 40, True{}}, Layout.Scrolled{0, 30, False{}}, Layout.Scrolled{0, 40, True{}}] : List<&2, Layout.Scrolled>}
+
+# ---------- The window ----------
+
+# LAW: modifiers held when the window loses the focus are let go (Shift held, focus lost and back:
+# Tab walks forward); hover and press are cleared.
+law modifiers_cleared_on_focus_loss:
+  {[Stage.s.mods(Ev, stage(play(F(), 3, "ab", [key(65592), Stage.i_focus{False{}}]))), Stage.focused(Ev, stage(play(F(), 3, "ab", [key(65592), Stage.i_focus{False{}}, Stage.i_focus{True{}}, key(9)]))), Stage.hover(Ev, stage(play(F(), 3, "ab", [move(10, 25), Stage.i_focus{False{}}]))), Stage.press(Ev, stage(play(F(), 3, "ab", [down(10, 25, 1000), Stage.i_focus{False{}}])))] == [0, 5, 0, 0] : List<&2, U32>}
+
+# ---------- Bubbling, by ancestry ----------
+
+# LAW: a click goes to the node under the point and every ancestor with a click, innermost first, as
+# the web's event bubbles: the small button over a big sibling in a stack clicks itself and the stack,
+# not the sibling; a child wider than its parent, clicked outside the parent, still reaches it; a button
+# half clipped by its scroll reaches the box around the scroll; a menu item in a layer reaches the box
+# its opener is written in.
+law clicks_bubble_by_ancestry:
+  {[told(play(F(), 10, "", click(10, 10, 1000))), told(play(F(), 10, "", click(80, 60, 1000))), told(play(F(), 10, "", click(10, 95, 1000))), told(play(F(), 10, "", cat3(click(10, 110, 1000), click(10, 130, 3000))))] == [[Stage.Told{go{2}, none()}, Stage.Told{go{3}, none()}], [Stage.Told{go{5}, none()}, Stage.Told{go{4}, none()}], [Stage.Told{go{8}, none()}, Stage.Told{go{9}, none()}], [Stage.Told{go{10}, none()}, Stage.Told{go{12}, none()}, Stage.Told{go{11}, none()}, Stage.Told{go{12}, none()}]] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# ---------- Focus into view ----------
+
+# LAW: Tab onto a button below its scroll's viewport scrolls the least that shows it (#23 at 40..60 in a
+# 40 px view: 20; #24: 40); Shift+Tab back onto #21 scrolls to its start.
+law tab_scrolls_the_focus_into_view:
+  {[y.of(play(F(), 11, "", [key(9), key(9)]), 7), y.of(play(F(), 11, "", [key(9), key(9), key(9)]), 7), y.of(play(F(), 11, "", [key(9), key(9), key(9), key(9)]), 7), y.of(play(F(), 11, "", [key(25)]), 7), y.of(play(F(), 11, "", [key(25), key(25), key(25), key(25)]), 7)] == [0, 20, 40, 40, 0] : List<&2, U32>}
+
+# LAW: text typed into a focused field scrolled out of view reaches the app and brings the field back.
+law typing_reaches_a_field_out_of_view:
+  {(told(play(F(), 12, "ab", cat3(click(90, 10, 1000), [wheel(10, 10, Paint.neg(30)), text("c")]))), y.of(play(F(), 12, "ab", cat3(click(90, 10, 1000), [wheel(10, 10, Paint.neg(30)), text("c")])), 7)) == ([Stage.Told{typed{""}, tv("abc")}], 0) : List<&2, Stage.Told<Ev>> & U32}
+
+# ---------- Page keys, fractions ----------
+
+# LAW: with the pointer over a scroll (150 over 50: its end is 100), End goes to the end and Home to the
+# start exactly, from any offset; PageDown moves a viewport less 40 px.
+law home_and_end_are_exact:
+  {[y.of(play(F(), 13, "", [move(10, 10), key(63277)]), 7), y.of(play(F(), 13, "", [move(10, 10), key(63275)]), 7), y.of(play(F(), 13, "", [move(10, 10), wheel(10, 10, Paint.neg(30)), key(63275)]), 7), y.of(play(F(), 13, "", [move(10, 10), key(63275), key(63273)]), 7), y.of(play(F(), 13, "", [move(10, 10), wheel(10, 10, Paint.neg(70)), key(63273)]), 7), y.of(play(F(), 13, "", [move(10, 10), key(63275), key(63275)]), 7)] == [10, 100, 100, 0, 0, 100] : List<&2, U32>}
+
+# LAW: the wheel's fractions add up: two half-pixel steps move one pixel, one alone none.
+law wheel_fractions_add_up:
+  {[y.of(play(F(), 13, "", [Stage.i_scroll{10, 10, 0, Paint.neg(32)}]), 7), y.of(play(F(), 13, "", [Stage.i_scroll{10, 10, 0, Paint.neg(32)}, Stage.i_scroll{10, 10, 0, Paint.neg(32)}]), 7)] == [0, 1] : List<&2, U32>}
+
+# ---------- Space, refused edits ----------
+
+# LAW: Space clicks a focused button once, when it comes up; held (its repeats) it does nothing more;
+# Return clicks on the way down.
+law space_clicks_on_the_way_up:
+  {[told(play(F(), 3, "ab", [key(9), key(9), key(32)])), told(play(F(), 3, "ab", [key(9), key(9), key(32), key(32), key(32), key_up(32)])), told(play(F(), 3, "ab", [key(9), key(9), key(13)]))] == [[Stage.Told{kd{5}, k("tab", 0, 9)}], [Stage.Told{kd{5}, k("tab", 0, 9)}, Stage.Told{go{1}, none()}], [Stage.Told{kd{5}, k("tab", 0, 9)}, Stage.Told{go{1}, none()}]] : List<&2, List<&2, Stage.Told<Ev>>>}
+
+# LAW: an app that refuses what is typed keeps its value: the stage reads it again before the next key
+# (the caret stays within it), Return sends no change, leaving sends none.
+law refused_edits_do_not_drift:
+  {(told(play(F(), 9, "ab", cat3(click(90, 10, 1000), [text("x"), text("y"), key(13), key(9)]))), sel(play(F(), 9, "ab", cat3(click(90, 10, 1000), [text("x"), text("y")])))) == ([Stage.Told{typed{""}, tv("abx")}, Stage.Told{typed{""}, tv("aby")}, Stage.Told{kd{5}, k("enter", 0, 13)}, Stage.Told{kd{5}, k("tab", 0, 9)}], P2{2, 2}) : List<&2, Stage.Told<Ev>> & P2}

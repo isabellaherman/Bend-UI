@@ -1,0 +1,30 @@
+# Proofs of STAGE_LAWS.bend: every law plays a fixed script on a fixed screen, so each proof is the
+# checker playing it on both sides.
+import Base
+import ./STAGE_LAWS.bend as L
+
+def L.click_needs_down_and_up_on_the_same_node(): {==}
+def L.drag_off_cancels(): {==}
+def L.a_layer_covers_what_is_behind_it(): {==}
+def L.only_the_main_button_clicks(): {==}
+def L.double_click_timing(): {==}
+def L.hover_follows_the_pointer(): {==}
+def L.tab_order_wraps(): {==}
+def L.mouse_focus_is_not_shown(): {==}
+def L.return_and_space_click(): {==}
+def L.typed_text_gives_the_whole_value(): {==}
+def L.one_line_return_commits(): {==}
+def L.send_field_return_rules(): {==}
+def L.plain_field_return_inserts(): {==}
+def L.key_down_reaches_around(): {==}
+def L.clicks_select_in_a_field(): {==}
+def L.scroll_chains_at_an_end(): {==}
+def L.stick_scroll_sticks_and_unsticks(): {==}
+def L.modifiers_cleared_on_focus_loss(): {==}
+def L.clicks_bubble_by_ancestry(): {==}
+def L.tab_scrolls_the_focus_into_view(): {==}
+def L.typing_reaches_a_field_out_of_view(): {==}
+def L.home_and_end_are_exact(): {==}
+def L.wheel_fractions_add_up(): {==}
+def L.space_clicks_on_the_way_up(): {==}
+def L.refused_edits_do_not_drift(): {==}
