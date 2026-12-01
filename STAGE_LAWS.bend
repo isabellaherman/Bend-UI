@@ -112,11 +112,13 @@ def screen(+k: U32, +v: String) -> View.Node<Ev>:
       col([View.scroll{"div", [], sized(100, 30), 7, View.vertical{}, False{}, [field(v, 1), View.el{"i", [], sized(100, 60), []}]}])
     case 13:
       View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, False{}, boxes(5n, 30)}
+    case 14:
+      View.scroll{"div", [], sized(100, 40), 7, View.vertical{}, False{}, [field(v, 5)]}
     case _:
       View.el{"div", [Web.on{Web.key_down{kd{0}}}], View.look([], [], [], []), [field(v, 1)]}
 
 def fld(+k: U32, +v: String) -> Stage.Fld:
-  Stage.Fld{v, pick(U32, U32.is_eq(k, 4) || U32.is_eq(k, 5), 3, 1), U32.is_eq(k, 4)}
+  Stage.Fld{v, pick(U32, U32.is_eq(k, 4) || U32.is_eq(k, 5), 3, pick(U32, U32.is_eq(k, 14), 5, 1)), U32.is_eq(k, 4)}
 
 def parts(+s: U32, +k: U32) -> View.Node<Ev>:
   View.text{"part"}
@@ -250,7 +252,7 @@ def text(+t: String) -> Stage.In:
   Stage.i_text{t}
 
 def wheel(+x: U32, +y: U32, +dy: U32) -> Stage.In:
-  Stage.i_scroll{x, y, 0, (dy * 64 : U32)}
+  Stage.i_scroll{x, y, 0, (dy * 4096 : U32)}
 
 def cat3(xs: List<&2, Stage.In>, +ys: List<&2, Stage.In>) -> List<&2, Stage.In>:
   match xs:
@@ -402,7 +404,7 @@ law home_and_end_are_exact:
 
 # LAW: the wheel's fractions add up: two half-pixel steps move one pixel, one alone none.
 law wheel_fractions_add_up:
-  {[y.of(play(F(), 13, "", [Stage.i_scroll{10, 10, 0, Paint.neg(32)}]), 7), y.of(play(F(), 13, "", [Stage.i_scroll{10, 10, 0, Paint.neg(32)}, Stage.i_scroll{10, 10, 0, Paint.neg(32)}]), 7)] == [0, 1] : List<&2, U32>}
+  {[y.of(play(F(), 13, "", [Stage.i_scroll{10, 10, 0, Paint.neg(2048)}]), 7), y.of(play(F(), 13, "", [Stage.i_scroll{10, 10, 0, Paint.neg(2048)}, Stage.i_scroll{10, 10, 0, Paint.neg(2048)}]), 7)] == [0, 1] : List<&2, U32>}
 
 # ---------- Space, refused edits ----------
 
@@ -415,3 +417,24 @@ law space_clicks_on_the_way_up:
 # (the caret stays within it), Return sends no change, leaving sends none.
 law refused_edits_do_not_drift:
   {(told(play(F(), 9, "ab", cat3(click(90, 10, 1000), [text("x"), text("y"), key(13), key(9)]))), sel(play(F(), 9, "ab", cat3(click(90, 10, 1000), [text("x"), text("y")])))) == ([Stage.Told{typed{""}, tv("abx")}, Stage.Told{typed{""}, tv("aby")}, Stage.Told{kd{5}, k("enter", 0, 13)}, Stage.Told{kd{5}, k("tab", 0, 9)}], P2{2, 2}) : List<&2, Stage.Told<Ev>> & P2}
+
+# ---------- Second pass ----------
+
+# LAW: in a field taller than its scroll (5 lines of 18 px in a 40 px view), Cmd+Down then a letter
+# shows the caret's line (the last one, 72..90: the scroll goes to 50); the field's start is not what
+# is shown.
+law the_caret_line_of_a_tall_field_shows:
+  {y.of(play(F(), 14, "1\n2\n3\n4\n5", [key(9), key(65591), key(63233), key_up(65591), text("q")]), 7) == 50 : U32}
+
+# LAW: an edit the app refuses, in the middle of the text, leaves the caret where it was before it.
+law a_refused_edit_puts_the_caret_back:
+  {sel(play(F(), 9, "ab", cat3(click(90, 10, 1000), [key(63234), text("x")]))) == P2{1, 1} : P2}
+
+# LAW: ten wheel events of 0.3 px (1229/4096 each, the nearest) move three pixels.
+law small_wheel_steps_add_up:
+  {y.of(play(F(), 13, "", [Stage.i_scroll{10, 10, 0, Paint.neg(1229)}, Stage.i_scroll{10, 10, 0, Paint.neg(1229)}, Stage.i_scroll{10, 10, 0, Paint.neg(1229)}, Stage.i_scroll{10, 10, 0, Paint.neg(1229)}, Stage.i_scroll{10, 10, 0, Paint.neg(1229)}, Stage.i_scroll{10, 10, 0, Paint.neg(1229)}, Stage.i_scroll{10, 10, 0, Paint.neg(1229)}, Stage.i_scroll{10, 10, 0, Paint.neg(1229)}, Stage.i_scroll{10, 10, 0, Paint.neg(1229)}, Stage.i_scroll{10, 10, 0, Paint.neg(1229)}]), 7) == 3 : U32}
+
+# LAW: Cmd+Return and Ctrl+Return on a focused button do not click it (an app's shortcut); plain
+# Return does.
+law cmd_return_does_not_click_a_button:
+  {[told(play(F(), 3, "ab", [key(9), key(9), key(65591), key(13)])), told(play(F(), 3, "ab", [key(9), key(9), key(65595), key(13)])), told(play(F(), 3, "ab", [key(9), key(9), key(13)]))] == [[Stage.Told{kd{5}, k("tab", 0, 9)}], [Stage.Told{kd{5}, k("tab", 0, 9)}], [Stage.Told{kd{5}, k("tab", 0, 9)}, Stage.Told{go{1}, none()}]] : List<&2, List<&2, Stage.Told<Ev>>>}

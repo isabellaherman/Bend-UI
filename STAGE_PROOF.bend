@@ -28,3 +28,7 @@ def L.home_and_end_are_exact(): {==}
 def L.wheel_fractions_add_up(): {==}
 def L.space_clicks_on_the_way_up(): {==}
 def L.refused_edits_do_not_drift(): {==}
+def L.the_caret_line_of_a_tall_field_shows(): {==}
+def L.a_refused_edit_puts_the_caret_back(): {==}
+def L.small_wheel_steps_add_up(): {==}
+def L.cmd_return_does_not_click_a_button(): {==}

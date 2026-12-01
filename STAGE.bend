@@ -107,7 +107,10 @@
 #     got) and Shift+Return or Alt+Return insert the newline. (The web drawer needs the same rule in
 #     web.js.)
 #   - Return on a focused node that is not a field clicks it (along its path) on the way down, as the web
-#     does (a held Return repeats it); Space clicks it once when it comes up, on that same node, its
+#     does (a held Return repeats it); but not with Cmd or Ctrl held: those are an app's shortcuts
+#     (Cmd+Return "send from anywhere"), and the focused button must not act too (the web clicks a
+#     focused button on Enter whatever the modifiers; this is a deliberate difference). The key_down
+#     still goes to the node and its ancestors; Space clicks it once when it comes up, on that same node, its
 #     repeats while held doing nothing (the web's button). Bend lets go of held keys when the window
 #     loses the focus, so a Space held then clicks (the web's blur would not).
 #   - PageUp / PageDown (a viewport less 40 px), Home (the start), End (the end), exactly, from any
@@ -117,15 +120,20 @@
 # - Leaving a field whose value differs from the one at the focus (or the last change) sends its change
 #   (and its ancestors), as the browser does on blur. A field that is removed sends none. After an edit
 #   the shell reads the app's value again before the next event (`edited`, `sync`): an app that refused
-#   it keeps its value, the caret stays within it, and no change is sent for a value it never took.
+#   it keeps its value and no change is sent for a value it never took. Where the caret goes then:
+#   when the app's value is the one before the stage's edits (it refused them), the caret, anchor and
+#   affinity go back to where they were before the first of them; for any other value the app gives
+#   (one it changed, upper-cased, cleared) the caret and anchor keep their index, held within the new
+#   value's length.
 # - Scroll: per axis, to the innermost scroll under the pointer that can move that way, else the next
 #   one out (chaining). The stage asks the offset it holds (the last one the layout used, adopted in
 #   `took`) less the delta, kept within 0..content - viewport; the layout's anchor rule keeps a
 #   virtual list's rows where they were (LAYOUT.bend). A scroll moved to its end becomes stuck (LAYOUT
 #   keeps a `stick` scroll stuck at its end as it grows), one moved away from it is not; a scroll first
-#   seen is stuck (a stick scroll opens at its end; the others ignore it). Deltas are kept in 1/64 px:
-#   the fraction a wheel event leaves is kept per scroll and axis and added to the next one, so slow
-#   precise scrolling adds up.
+#   seen is stuck (a stick scroll opens at its end; the others ignore it). Deltas are kept in 1/4096 px (each
+#   event's delta rounded to the nearest 1/4096 px): a scroll's true position is kept with its
+#   fraction, the offset being its whole pixels rounded down, so slow precise scrolling adds up
+#   exactly in either direction (a move stopped at an end drops the fraction).
 # - The window losing the focus (`Focus{False}`): hover, press, the button held and the modifiers are
 #   cleared (a modifier let go elsewhere must not stick), and `env` shows no focus: no ring, no caret,
 #   no selection, and a field's text shift goes back to 0 until the window is focused again (Env has no
@@ -190,7 +198,7 @@ type Hold<-Ev: Data> is Data:
 # something the layout draws changes, other than hover, press and focus (the caret, a scroll, the
 # window's focus): the shell lays out and paints the whole frame when it moved.
 type Stage<-Ev: Data> is Data:
-  Stage{ptr: Ptr, foc: Foc, fd: Fd, clk: Clk, hold: Hold<Ev>, mods: U32, scrolls: IMap.IMap<&2, Layout.Scrolled>, rev: U32, rem: IMap.IMap<&2, Layout.Scrolled>, dirty: Bool, space: U32}
+  Stage{ptr: Ptr, foc: Foc, fd: Fd, clk: Clk, hold: Hold<Ev>, mods: U32, scrolls: IMap.IMap<&2, Layout.Scrolled>, rev: U32, rem: IMap.IMap<&2, Layout.Scrolled>, dirty: Bool, space: U32, prior: Edit.Ed}
 
 # What one event gives: the stage, the messages, whether the next event must wait for a layout, and
 # whether the window asked to close.
@@ -264,118 +272,128 @@ def hold0(-Ev: Data) -> Hold<Ev>:
 
 # The stage of a window just opened: nothing hovered, pressed or focused, the window focused.
 def stage0(-Ev: Data) -> Stage<Ev>:
-  Stage{ptr0(), foc0(), fd0(), clk0(), hold0(Ev), 0, IMap.new(&2, Layout.Scrolled), 0, IMap.new(&2, Layout.Scrolled), False{}, 0}
+  Stage{ptr0(), foc0(), fd0(), clk0(), hold0(Ev), 0, IMap.new(&2, Layout.Scrolled), 0, IMap.new(&2, Layout.Scrolled), False{}, 0, Edit.Ed{"", 0, 0, False{}, Edit.nogoal()}}
 
 def s.ptr(-Ev: Data, +s: Stage<Ev>) -> Ptr:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       p
 
 def s.foc(-Ev: Data, +s: Stage<Ev>) -> Foc:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       f
 
 def s.fd(-Ev: Data, +s: Stage<Ev>) -> Fd:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       d
 
 def s.clk(-Ev: Data, +s: Stage<Ev>) -> Clk:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       c
 
 def s.hold(-Ev: Data, +s: Stage<Ev>) -> Hold<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       h
 
 def s.mods(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       m
 
 def s.scrolls(-Ev: Data, +s: Stage<Ev>) -> IMap.IMap<&2, Layout.Scrolled>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       sc
 
 def s.rev(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       r
 
 def with.ptr(-Ev: Data, +s: Stage<Ev>, +x: Ptr) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{x, f, d, c, h, m, sc, r, rm, dt, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{x, f, d, c, h, m, sc, r, rm, dt, sp, pr}
 
 def with.foc(-Ev: Data, +s: Stage<Ev>, +x: Foc) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, x, d, c, h, m, sc, r, rm, dt, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, x, d, c, h, m, sc, r, rm, dt, sp, pr}
 
 def with.fd(-Ev: Data, +s: Stage<Ev>, +x: Fd) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, f, x, c, h, m, sc, r, rm, dt, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, x, c, h, m, sc, r, rm, dt, sp, pr}
 
 def with.clk(-Ev: Data, +s: Stage<Ev>, +x: Clk) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, f, d, x, h, m, sc, r, rm, dt, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, d, x, h, m, sc, r, rm, dt, sp, pr}
 
 def with.hold(-Ev: Data, +s: Stage<Ev>, +x: Hold<Ev>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, f, d, c, x, m, sc, r, rm, dt, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, d, c, x, m, sc, r, rm, dt, sp, pr}
 
 def with.mods(-Ev: Data, +s: Stage<Ev>, +x: U32) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, f, d, c, h, x, sc, r, rm, dt, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, d, c, h, x, sc, r, rm, dt, sp, pr}
 
 def with.scrolls(-Ev: Data, +s: Stage<Ev>, +x: IMap.IMap<&2, Layout.Scrolled>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, f, d, c, h, m, x, r, rm, dt, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, d, c, h, m, x, r, rm, dt, sp, pr}
 
 def s.rem(-Ev: Data, +s: Stage<Ev>) -> IMap.IMap<&2, Layout.Scrolled>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       rm
 
 def s.dirty(-Ev: Data, +s: Stage<Ev>) -> Bool:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       dt
 
 def s.space(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
       sp
 
 def with.rem(-Ev: Data, +s: Stage<Ev>, +x: IMap.IMap<&2, Layout.Scrolled>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, f, d, c, h, m, sc, r, x, dt, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, d, c, h, m, sc, r, x, dt, sp, pr}
 
 def with.dirty(-Ev: Data, +s: Stage<Ev>, +x: Bool) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, f, d, c, h, m, sc, r, rm, x, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, d, c, h, m, sc, r, rm, x, sp, pr}
+
+def s.prior(-Ev: Data, +s: Stage<Ev>) -> Edit.Ed:
+  match s:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      pr
+
+def with.prior(-Ev: Data, +s: Stage<Ev>, +x: Edit.Ed) -> Stage<Ev>:
+  match s:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, x}
 
 def with.space(-Ev: Data, +s: Stage<Ev>, +x: U32) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, f, d, c, h, m, sc, r, rm, dt, x}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, d, c, h, m, sc, r, rm, dt, x, pr}
 
 # The stage with `rev` moved on when `moved`.
 def bump(-Ev: Data, +s: Stage<Ev>, +moved: Bool) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp}:
-      Stage{p, f, d, c, h, m, sc, (r + pick(U32, moved, 1, 0) : U32), rm, dt, sp}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+      Stage{p, f, d, c, h, m, sc, (r + pick(U32, moved, 1, 0) : U32), rm, dt, sp, pr}
 
 def ptr.x(+p: Ptr) -> U32:
   match p:
@@ -770,6 +788,9 @@ def cmd(+m: U32) -> Bool:
 def shift(+m: U32) -> Bool:
   Bool.not(U32.is_eq((m .&. 68 : U32), 0))
 
+def ctrl(+m: U32) -> Bool:
+  Bool.not(U32.is_eq((m .&. 288 : U32), 0))
+
 def alt(+m: U32) -> Bool:
   Bool.not(U32.is_eq((m .&. 144 : U32), 0))
 
@@ -1096,37 +1117,74 @@ def keep_within(+v: U32, +max: U32) -> U32:
 
 # Each enclosing scroll, innermost first, moves the least that shows the box (x, y, w, h) (the box then
 # moves with it for the scrolls further out).
-def reveal.go(-Ev: Data, as: List<&2, Layout.Abs<Ev>>, +s: Stage<Ev>, +x: U32, +y: U32, +w: U32, +h: U32) -> Stage<Ev>:
+# A rectangle (x, y, w, h), signed.
+type Rc is Data:
+  Rc{x: U32, y: U32, w: U32, h: U32}
+
+def rc.at(xy: U32 & U32, +x0: U32, +y0: U32, +lh: U32) -> Rc:
+  match xy:
+    case (+cx, +cy):
+      Rc{(x0 + cx : U32), (y0 + cy : U32), 1, lh}
+
+# The focused field's caret line on the screen (its box at x, y): the caret's x and the line it is on.
+def caret.line(-Ev: Data, +wh: Layout.What<Ev>, +x: U32, +y: U32, +c: U32, +b: Bool, +d: Rc) -> Rc:
+  match wh:
+    case Layout.field{i, on, +t, +tx, +ty}:
+      rc.at(Text.caret_at(t, c, b), (x + tx : U32), (y + ty : U32), Edit.para.lh(t))
+    case _:
+      d
+
+# Each enclosing scroll, innermost first, moves the least that shows the box (x, y, w, h); on an axis
+# where the box is larger than the viewport, the least that shows `line` (a focused field's caret line;
+# the box itself for any other node) instead. Both move with the scroll for the scrolls further out.
+def reveal.go(-Ev: Data, as: List<&2, Layout.Abs<Ev>>, +s: Stage<Ev>, +x: U32, +y: U32, +w: U32, +h: U32, +line: Rc) -> Stage<Ev>:
   match as:
     case Nil{}:
       s
     case Con{Layout.Abs{+vx, +vy, +vw, +vh, Layout.scroll{+id, +cw, +ch, +ox, +oy}}, rest}:
-      +ny = keep_within((oy + show.delta(y, h, vy, vh) : U32), sub0(ch, vh))
-      +nx = keep_within((ox + show.delta(x, w, vx, vw) : U32), sub0(cw, vw))
-      +moved = Bool.not(U32.is_eq(ny, oy)) || Bool.not(U32.is_eq(nx, ox))
-      +s2 = pick(Stage<Ev>, moved, bump(Ev, with.scrolls(Ev, s, IMap.set(&2, Layout.Scrolled, s.scrolls(Ev, s), id, Layout.Scrolled{nx, ny, (ny >= sub0(ch, vh) : U32)})), True{}), s)
-      reveal.go(Ev, rest, s2, (x - (nx - ox) : U32), (y - (ny - oy) : U32), w, h)
+      match line:
+        case Rc{+lx, +ly, +lw, +lh}:
+          +tall = (h > vh : U32)
+          +wide = (w > vw : U32)
+          +ny = keep_within((oy + show.delta(pick(U32, tall, ly, y), pick(U32, tall, lh, h), vy, vh) : U32), sub0(ch, vh))
+          +nx = keep_within((ox + show.delta(pick(U32, wide, lx, x), pick(U32, wide, lw, w), vx, vw) : U32), sub0(cw, vw))
+          +moved = Bool.not(U32.is_eq(ny, oy)) || Bool.not(U32.is_eq(nx, ox))
+          +s2 = pick(Stage<Ev>, moved, bump(Ev, with.scrolls(Ev, s, IMap.set(&2, Layout.Scrolled, s.scrolls(Ev, s), id, Layout.Scrolled{nx, ny, (ny >= sub0(ch, vh) : U32)})), True{}), s)
+          +dx = (nx - ox : U32)
+          +dy = (ny - oy : U32)
+          reveal.go(Ev, rest, s2, (x - dx : U32), (y - dy : U32), w, h, Rc{(lx - dx : U32), (ly - dy : U32), lw, lh})
     case Con{a, rest}:
-      reveal.go(Ev, rest, s, x, y, w, h)
+      reveal.go(Ev, rest, s, x, y, w, h, line)
 
-def reveal.at(-Ev: Data, +m: Maybe<&2, Layout.Abs<Ev>>, +as: List<&2, Layout.Abs<Ev>>, +s: Stage<Ev>) -> Stage<Ev>:
+def reveal.at(-Ev: Data, +m: Maybe<&2, Layout.Abs<Ev>>, +as: List<&2, Layout.Abs<Ev>>, +s: Stage<Ev>, +fld: Bool) -> Stage<Ev>:
   match m:
     case None{}:
       s
-    case Some{Layout.Abs{+x, +y, +w, +h, wh}}:
-      reveal.go(Ev, as, s, x, y, w, h)
+    case Some{Layout.Abs{+x, +y, +w, +h, +wh}}:
+      +d = s.fd(Ev, s)
+      +box = {Rc{x, y, w, h} : Rc}
+      reveal.go(Ev, as, s, x, y, w, h, pick(Rc, fld, caret.line(Ev, wh, x, y, fd.caret(d), fd.back(d), box), box))
 
 # The node with this id brought into view in every scroll around it (LAYOUT.bend's `locate` and
-# `above`): what the keyboard focuses, and the focused node a key or text goes to. A node that is not
-# placed (a virtual row out of the placed range) is left as it is.
+# `above`): what the keyboard focuses, and the focused node a key or text goes to (before the key acts,
+# and the focused field again after, for its caret). A node that is not placed (a virtual row out of
+# the placed range) is left as it is. A focused field larger than a scroll's viewport shows its caret's
+# line there (the least movement that shows that line whole); one that fits is shown whole.
 def reveal(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +id: U32) -> Stage<Ev>:
   +l = Layout.out.laid(Ev, out)
-  pick(Stage<Ev>, U32.is_eq(id, 0), s, reveal.at(Ev, Layout.locate(Ev, l, id), Layout.above(Ev, l, id), s))
+  +fld = U32.is_eq(fid(Ev, s), id) && fd.known(s.fd(Ev, s))
+  pick(Stage<Ev>, U32.is_eq(id, 0), s, reveal.at(Ev, Layout.locate(Ev, l, id), Layout.above(Ev, l, id), s, fld))
 
 def fed.reveal(-Ev: Data, +f: Fed<Ev>, +out: Layout.Out<Ev>, +id: U32) -> Fed<Ev>:
   match f:
     case Fed{st, t, w, c}:
       Fed{reveal(Ev, st, out, id), t, w, c}
+
+# The focused field (if any) brought into view after a key or text acted: its caret may have moved.
+def fed.reveal.field(-Ev: Data, +f: Fed<Ev>, +out: Layout.Out<Ev>) -> Fed<Ev>:
+  match f:
+    case Fed{+st, t, w, c}:
+      Fed{reveal(Ev, st, out, fid(Ev, st)), t, w, c}
 
 # Tab and Shift+Tab: the next (previous) id of the focus order, shown; a field gets its text selected.
 def tab(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +back: Bool) -> Fed<Ev>:
@@ -1178,7 +1236,7 @@ def edit.at(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +a: Layout.Abs<Ev>, 
   +changed = Bool.not(Edit.same_value(e1, e2))
   +moved = changed || Bool.not(ed.same_place(e1, e2))
   +d2 = fd.with_ed(d, e2)
-  Fed{bump(Ev, with.dirty(Ev, with.fd(Ev, s, d2), s.dirty(Ev, s) || changed), moved), pick(List<&2, Told<Ev>>, changed, route.id(Ev, out, 3, what.id(Ev, abs.what(Ev, a)), p_typed{fd.value(d2)}), Nil{}), changed, False{}}
+  Fed{bump(Ev, with.dirty(Ev, with.fd(Ev, pick(Stage<Ev>, changed && Bool.not(s.dirty(Ev, s)), with.prior(Ev, s, e1), s), d2), s.dirty(Ev, s) || changed), moved), pick(List<&2, Told<Ev>>, changed, route.id(Ev, out, 3, what.id(Ev, abs.what(Ev, a)), p_typed{fd.value(d2)}), Nil{}), changed, False{}}
 
 def edit.with(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +m: Maybe<&2, Layout.Abs<Ev>>, +op: Edit.Op) -> Fed<Ev>:
   match m:
@@ -1226,9 +1284,9 @@ def keep_in(+v: U32, +max: U32) -> U32:
   pick(U32, Paint.is_neg(v), 0, U32.min(v, max))
 
 # The modes of a scroll move: 0 the wheel, 1 PageUp, 2 PageDown, 3 Home, 4 End.
-# Whole pixels of a signed amount in 1/64 px, toward zero.
-def whole64(+t: U32) -> U32:
-  pick(U32, Paint.is_neg(t), Paint.neg((Paint.neg(t) / 64 : U32)), (t / 64 : U32))
+# Whole pixels of a signed amount in 1/4096 px, rounded down.
+def floor4k(+t: U32) -> U32:
+  pick(U32, Paint.is_neg(t), Paint.neg(((Paint.neg(t) + 4095) / 4096 : U32)), (t / 4096 : U32))
 
 # Whether a mode moves toward the start (an offset going down): the wheel when its delta is positive.
 def mode.back(+mode: U32, +d: U32) -> Bool:
@@ -1271,19 +1329,24 @@ def sc.moved(+old: Layout.Scrolled, +vert: Bool, +v: U32, +max: U32, +back: Bool
 
 # A scroll takes a move: its new offset (with the wheel, the pixels its kept fraction and this delta
 # make, the fraction kept again for the next event on this scroll and axis).
+# A scroll takes a move: its new offset. With the wheel, the scroll's true position is kept in 1/4096 px:
+# the offset is that position's whole pixels (rounded down) and the fraction under it (0..4095) is kept
+# per scroll and axis for the next event; so steps add up exactly whichever way they go (1,000 steps of
+# 0.3 px down, then 500 up, leave it at 150). A move stopped at an end keeps no fraction.
 def wheel.take(-Ev: Data, +s: Stage<Ev>, +id: U32, +old: Layout.Scrolled, +cur: U32, +max: U32, +view: U32, +d: U32, +mode: U32, +vert: Bool) -> Stage<Ev>:
   +r0 = IMap.at(Layout.Scrolled, Layout.Scrolled{0, 0, False{}}, s.rem(Ev, s), id)
-  +t = (pick(U32, vert, sc.y(r0), sc.x(r0)) + d : U32)
-  +w = whole64(t)
-  +left = (t - w * 64 : U32)
-  +r1 = pick(Layout.Scrolled, vert, Layout.Scrolled{sc.x(r0), left, False{}}, Layout.Scrolled{left, sc.y(r0), False{}})
+  +q = (pick(U32, vert, sc.y(r0), sc.x(r0)) - d : U32)
+  +w = floor4k(q)
+  +want = (cur + w : U32)
   +wheel = U32.is_eq(mode, 0)
-  +v = pick(U32, wheel, keep_in((cur - w : U32), max), mode.to(mode, cur, view, max))
+  +v = pick(U32, wheel, keep_in(want, max), mode.to(mode, cur, view, max))
+  +left = pick(U32, U32.is_eq(v, want), (q - w * 4096 : U32), 0)
+  +r1 = pick(Layout.Scrolled, vert, Layout.Scrolled{sc.x(r0), left, False{}}, Layout.Scrolled{left, sc.y(r0), False{}})
   +s1 = pick(Stage<Ev>, wheel, with.rem(Ev, s, IMap.set(&2, Layout.Scrolled, s.rem(Ev, s), id, r1)), s)
   pick(Stage<Ev>, U32.is_eq(v, cur), s1, bump(Ev, with.scrolls(Ev, s1, IMap.set(&2, Layout.Scrolled, s.scrolls(Ev, s1), id, sc.moved(old, vert, v, max, mode.back(mode, d)))), True{}))
 
 # The first scroll among `as` (innermost first) that can move that way on this axis takes the move.
-# `d` is the wheel's delta in 1/64 px (positive toward the start), or 0 with a page key's mode.
+# `d` is the wheel's delta in 1/4096 px (positive toward the start), or 0 with a page key's mode.
 def wheel.find(-Ev: Data, as: List<&2, Layout.Abs<Ev>>, +s: Stage<Ev>, +d: U32, +mode: U32, +vert: Bool) -> Stage<Ev>:
   match as:
     case Nil{}:
@@ -1297,7 +1360,7 @@ def wheel.find(-Ev: Data, as: List<&2, Layout.Abs<Ev>>, +s: Stage<Ev>, +d: U32, 
     case Con{a, rest}:
       wheel.find(Ev, rest, s, d, mode, vert)
 
-# The wheel at (x, y), deltas in 1/64 px: each axis to the innermost scroll that can move that way.
+# The wheel at (x, y), deltas in 1/4096 px: each axis to the innermost scroll that can move that way.
 def wheel(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +x: U32, +y: U32, +dx: U32, +dy: U32) -> Stage<Ev>:
   +as = hits(Ev, out, x, y)
   +s1 = pick(Stage<Ev>, U32.is_eq(dy, 0), s, wheel.find(Ev, as, s, dy, 0, True{}))
@@ -1353,8 +1416,8 @@ def key.down(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +c: U32) -> Fed<Ev>
   +kd = pick(List<&2, Told<Ev>>, U32.is_eq(id, 0), Nil{}, route.id(Ev, out, 5, id, p_key{key.name(c), mods.web(m), key.code(c)}))
   +button = Bool.not(U32.is_eq(id, 0)) && Bool.not(foc.field(f))
   +sp = button && U32.is_eq(c, 32)
-  +sel = pick(U32, is_tab(c), 0, pick(U32, known, 1, pick(U32, button && is_return(c), 2, pick(U32, sp, 5, pick(U32, Bool.not(foc.field(f)) && is_page(c), 3, 4)))))
-  fed.pre(Ev, kd, key.act(Ev, sel, pick(Stage<Ev>, U32.is_eq(sel, 0), s, reveal(Ev, s, out, id)), out, c, m))
+  +sel = pick(U32, is_tab(c), 0, pick(U32, known, 1, pick(U32, button && is_return(c) && Bool.not(cmd(m)) && Bool.not(ctrl(m)), 2, pick(U32, sp, 5, pick(U32, Bool.not(foc.field(f)) && is_page(c), 3, 4)))))
+  fed.pre(Ev, kd, fed.reveal.field(Ev, key.act(Ev, sel, pick(Stage<Ev>, U32.is_eq(sel, 0), s, reveal(Ev, s, out, id)), out, c, m), out))
 
 # A modifier key: held or let go; going down it is a key_down too (the web sends keydown for it).
 def key.mod(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +c: U32, +down: Bool) -> Fed<Ev>:
@@ -1586,7 +1649,7 @@ def feed.scroll(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +x: U32, +y: U32
   fed0(Ev, wheel(Ev, s1, out, x, y, dx, dy))
 
 # One event as the stage reads it, in whole pixels (signed): what `feed` makes of Base's Event (the
-# window's F32 rounded to the nearest pixel; a wheel's deltas in 1/64 px, signed, positive toward the
+# window's F32 rounded to the nearest pixel; a wheel's deltas in 1/4096 px, signed, positive toward the
 # start), and what laws feed (the checker does not compute F32).
 type In is Data:
   i_key{code: U32, down: Bool}
@@ -1595,7 +1658,7 @@ type In is Data:
   i_move{x: U32, y: U32}
   i_leave{}
   i_lost{}
-  i_scroll{x: U32, y: U32, dx64: U32, dy64: U32}
+  i_scroll{x: U32, y: U32, dxf: U32, dyf: U32}
   i_focus{on: Bool}
   i_close{}
   i_none{}
@@ -1617,7 +1680,7 @@ def in.of(+e: Event) -> In:
     case Look{dx, dy}:
       i_none{}
     case Scroll{x, y, dx, dy}:
-      i_scroll{round_s(x), round_s(y), round_s((dx * 64.0 : F32)), round_s((dy * 64.0 : F32))}
+      i_scroll{round_s(x), round_s(y), round_s((dx * 4096.0 : F32)), round_s((dy * 4096.0 : F32))}
     case Focus{on}:
       i_focus{on}
     case Close{}:
@@ -1629,7 +1692,7 @@ def feed.in(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +i: In) -> Fed<Ev>:
     case i_key{c, d}:
       feed.key(Ev, s, out, c, d)
     case i_text{t}:
-      edit(Ev, reveal(Ev, s, out, fid(Ev, s)), out, Edit.insert{t})
+      fed.reveal.field(Ev, edit(Ev, reveal(Ev, s, out, fid(Ev, s)), out, Edit.insert{t}), out)
     case i_press{x, y, t, b, d}:
       feed.press(Ev, s, out, x, y, t, b, d)
     case i_move{x, y}:
@@ -1695,7 +1758,9 @@ def sync.with(-Ev: Data, +s: Stage<Ev>, +m: Maybe<&2, Fld>) -> Stage<Ev>:
       with.fd(Ev, s, fd.unknown(s.fd(Ev, s)))
     case Some{+f}:
       +d = s.fd(Ev, s)
-      +d2 = fd.of(d, f)
+      +pr = s.prior(Ev, s)
+      +back = s.dirty(Ev, s) && fd.known(d) && Bool.not(String.eq(fd.value(d), fld.value(f))) && Edit.same_value(pr, Edit.Ed{fld.value(f), 0, 0, False{}, 0})
+      +d2 = pick(Fd, back, fd.with_ed(fd.of(d, f), pr), fd.of(d, f))
       +moved = Bool.not(fd.known(d)) || Bool.not(String.eq(fd.value(d), fd.value(d2))) || Bool.not(U32.is_eq(fd.caret(d), fd.caret(d2))) || Bool.not(U32.is_eq(fd.anchor(d), fd.anchor(d2)))
       bump(Ev, with.fd(Ev, s, d2), moved && (Bool.not(U32.is_eq(fd.caret(d), fd.caret(d2))) || Bool.not(U32.is_eq(fd.anchor(d), fd.anchor(d2))) || Bool.not(String.eq(fd.value(d), fd.value(d2)))))
 
