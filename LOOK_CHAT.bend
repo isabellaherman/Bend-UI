@@ -767,6 +767,18 @@ def card_fields(+n: U32) -> View.Look:
 def picture() -> View.Look:
   View.look([View.width{View.fix{T.avatar_size()}}, View.height{View.fix{T.avatar_size()}}, View.align{View.center{}}, View.justify{View.pack_center{}}], [], [], [])
 
+# The picture's layers: its shape under its letter, avatar_size square, both centred.
+def picture_stack() -> View.Look:
+  View.look([View.dir{View.stack{}}, View.width{View.fix{T.avatar_size()}}, View.height{View.fix{T.avatar_size()}}, View.align{View.center{}}, View.justify{View.pack_center{}}], [], [], [])
+
+# The rows of a shape the layout cannot fill as one box: a column, centred, avatar_size square.
+def picture_rows() -> View.Look:
+  View.look([View.width{View.fix{T.avatar_size()}}, View.height{View.fix{T.avatar_size()}}, View.align{View.center{}}, View.justify{View.pack_center{}}], [], [], [])
+
+# The picture's letter: the avatar's (text_xs, semibold, line 100%) in `ink`, centred on the shape.
+def picture_letter(+ink: U32) -> View.Look:
+  View.look([View.dir{View.row{}}, View.width{View.fix{T.avatar_size()}}, View.height{View.fix{T.avatar_size()}}, View.align{View.center{}}, View.justify{View.pack_center{}}], [], [View.size{T.text_xs()}, View.face{Face.semibold()}, View.line{View.lh_pct{100}}, View.color{ink}], [])
+
 # One box of the picture, `w` by `h`, filled with `c`, its corners `r`.
 def picture_box(+w: U32, +h: U32, +c: U32, +r: U32) -> View.Look:
   View.look([View.width{View.fix{w}}, View.height{View.fix{h}}], [View.bg{c}, View.radius{r}], [], [])
@@ -777,6 +789,14 @@ def picture_face(+r: U32, +fill: U32, +ink: U32, +ring: U32) -> View.Look:
   View.look([View.dir{View.row{}}, View.width{View.fix{T.avatar_size()}}, View.height{View.fix{T.avatar_size()}}, View.align{View.center{}}, View.justify{View.pack_center{}}],
     [View.bg{fill}, View.radius{r}, View.clip{}, View.ring{T.avatar_ring(), ring, 0}],
     [View.size{T.text_xs()}, View.face{Face.semibold()}, View.line{View.lh_pct{100}}, View.color{ink}], [])
+
+# A clear shade over the window (under a menu: a click outside the menu closes it).
+def clear_shade() -> View.Look:
+  View.look([View.width{View.fill{1}}, View.height{View.fill{1}}], [View.opacity{0}], [], [])
+
+# A side bar row's state words: role_detail in the detail colour, on one line (the name is cut first).
+def side_state(+th: Look.Theme) -> View.Look:
+  View.look([], [], [View.size{T.role_detail()}, View.line{Look.leading(T.leading_ui())}, View.color{col(th, Look.c_text_detail{})}, View.wrapping{View.nowrap{}}], [])
 
 # A side bar row's name with unread activity: the side text in the semibold face.
 def side_text_unread() -> View.Look:

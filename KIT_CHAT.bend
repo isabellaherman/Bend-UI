@@ -1162,10 +1162,11 @@ def card_fields_on(-Ev: Data, +th: Look.Theme, +id: U32, +lines: U32, +fields: L
 #
 # A Bot's picture is a shape in a colour (the documentation: "pick a shape and color for its picture").
 # The shapes and colours are the hub's words: circle, square, triangle, diamond, hexagon; accent,
-# success, warning, danger, neutral (neutral: text-3). Natively a circle is one round box and a square
-# one box with radius_sm corners; the layout fills no other shape, so a triangle, a diamond and a
-# hexagon are rows one pixel tall, each as wide as the shape is at that height, centred (their edges
-# step by whole pixels: no antialiasing). On the web: <span class="avatar avatar--picture"
+# success, warning, danger, neutral. Natively a circle is one round box and a square one box with
+# radius_sm corners; the layout fills no other shape, so a triangle, a diamond and a hexagon are rows one
+# pixel tall, each as wide as the shape is at that height, centred (their edges step by whole pixels:
+# no antialiasing). The initial lies over the shape (a stack). Gap of the library's fonts: an emoji in a
+# name draws as an empty box (the text faces have no emoji). On the web: <span class="avatar avatar--picture"
 # data-shape="S" data-colour="C" role="img" aria-label="NAME"></span> (ui.css draws nothing for it yet).
 
 def picture.col(+th: Look.Theme, +c: String) -> U32:
@@ -1207,54 +1208,79 @@ def picture.ink(+th: Look.Theme, +c: String) -> U32:
       pick(U32, String.eq(c, "danger"), Look.col(th, Look.c_danger_text{}),
         pick(U32, String.eq(c, "neutral"), Look.col(th, Look.c_text_2{}), Look.col(th, Look.c_accent_text{})))))
 
-def picture.solid(-Ev: Data, +th: Look.Theme, +shape: String, +colour: String) -> List<&2, View.Node<Ev>>:
+# The letter's colour over a filled shape: the accent's foreground (as on a primary button).
+def picture.fg(+th: Look.Theme) -> U32:
+  Look.col(th, Look.c_accent_fg{})
+
+# The shape, filled with the colour (one round box ringed in the surface, one square box, or the rows):
+# solid, so every shape reads at 20 px on both grounds.
+def picture.shape(-Ev: Data, +th: Look.Theme, +shape: String, +colour: String) -> View.Node<Ev>:
   match shape:
     case "square":
-      [View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_box((T.avatar_size() - 2 : U32), (T.avatar_size() - 2 : U32), picture.col(th, colour), T.radius_sm()), []}]
+      View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_face(T.radius_sm(), picture.col(th, colour), picture.fg(th), Look.col(th, Look.c_surface{})), []}
     case "triangle":
-      picture.lines(Ev, picture.rows("triangle"), picture.col(th, colour))
+      View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_rows(), picture.lines(Ev, picture.rows("triangle"), picture.col(th, colour))}
     case "diamond":
-      picture.lines(Ev, picture.rows("diamond"), picture.col(th, colour))
+      View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_rows(), picture.lines(Ev, picture.rows("diamond"), picture.col(th, colour))}
     case "hexagon":
-      picture.lines(Ev, picture.rows("hexagon"), picture.col(th, colour))
+      View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_rows(), picture.lines(Ev, picture.rows("hexagon"), picture.col(th, colour))}
     case _:
-      [View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_box(T.avatar_size(), T.avatar_size(), picture.col(th, colour), T.radius_full()), []}]
+      View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_face(T.radius_full(), picture.col(th, colour), picture.fg(th), Look.col(th, Look.c_surface{})), []}
 
-def picture.of.face(-Ev: Data, +th: Look.Theme, +shape: String, +colour: String, +initial: String) -> List<&2, View.Node<Ev>>:
-  match shape:
-    case "square":
-      [View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_face(T.radius_sm(), picture.soft(th, colour), picture.ink(th, colour), Look.col(th, Look.c_surface{})), [View.text{initial}]}]
-    case "triangle":
-      picture.lines(Ev, picture.rows("triangle"), picture.col(th, colour))
-    case "diamond":
-      picture.lines(Ev, picture.rows("diamond"), picture.col(th, colour))
-    case "hexagon":
-      picture.lines(Ev, picture.rows("hexagon"), picture.col(th, colour))
-    case _:
-      [View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_face(T.radius_full(), picture.soft(th, colour), picture.ink(th, colour), Look.col(th, Look.c_surface{})), [View.text{initial}]}]
+# A name's initial, upper-cased (the avatar's letter; "" for no name).
+def picture.initial(+name: String) -> String:
+  match name:
+    case SCon{Chr{+c}, rest}:
+      SCon{Chr{pick(U32, (c >= 97 : U32) && (c <= 122 : U32), (c - 32 : U32), c)}, SNil{}}
+    case SNil{}:
+      ""
 
-# With an initial, a circle or a square is the avatar (soft fill, the letter in the colour's text);
-# without one (a picker's sample) every shape is filled in the colour itself.
+# THE picture of a Bot, wherever it shows (the side bar, the top bar, Details, the pickers, the form's
+# preview): its shape filled in its colour, its initial over it in the accent's foreground.
 def picture.of(-Ev: Data, +th: Look.Theme, +shape: String, +colour: String, +initial: String) -> List<&2, View.Node<Ev>>:
-  match initial:
-    case "":
-      picture.solid(Ev, th, shape, colour)
-    case _:
-      picture.of.face(Ev, th, shape, colour, initial)
+  [View.el{"i", [Web.attr{"aria-hidden", "true"}], LC.picture_stack(), [picture.shape(Ev, th, shape, colour), View.el{"b", [], LC.picture_letter(picture.fg(th)), [View.text{initial}]}]}]
 
-# A Bot's picture: SHAPE in COLOUR, named NAME for a screen reader. A circle and a square carry the
-# Bot's INITIAL as the avatar does (a circle in accent is the avatar exactly); the other shapes are
-# filled in the colour itself, without the initial (rows one pixel tall cannot hold a letter); with no
-# initial every shape is filled in the colour.
+# A Bot's picture with a given initial (the side bar's row passes it), named NAME for a screen reader.
 def bot_picture_on(-Ev: Data, +th: Look.Theme, +shape: String, +colour: String, +initial: String, +name: String) -> View.Node<Ev>:
   View.el{"span", [Web.attr{"class", "avatar avatar--picture"}, Web.attr{"data-shape", shape}, Web.attr{"data-colour", colour}, Web.attr{"role", "img"}, Web.attr{"aria-label", name}], LC.picture(), picture.of(Ev, th, shape, colour, initial)}
 
+# A Bot's picture for (shape, colour, name): the one def every place uses.
+def bot_pic_on(-Ev: Data, +th: Look.Theme, +shape: String, +colour: String, +name: String) -> View.Node<Ev>:
+  bot_picture_on(Ev, th, shape, colour, picture.initial(name), name)
+
 # A Bot in the side bar with its picture, marked `id`: as side_bot_on, the picture in the avatar's place,
 # its name semibold while it has unread activity (`unread`), the star for the primary Bot, its state's
-# words and dot.
+# words and dot, with the handlers the screen gives (a click opens the Bot; a double click renames it; a
+# right press opens its menu; a key on it: the menu's key); the state's words on one line, the name cut
+# first. side_bot_pic_on: the same with a click only.
+def side_bot_row_on(-Ev: Data, +th: Look.Theme, +id: U32, +name: String, +initial: String, +shape: String, +colour: String, +primary: Bool, +unread: Bool, +state: String, +dot: List<&2, Ui.Dot>, +current: Bool, +ons: List<&2, Web.Attr<Ev>>) -> View.Node<Ev>:
+  View.el{"div", [Web.attr{"class", "side__row"}], LC.side_col(), [mk(Ev, id, Kit.relay(Ev, LC.side_btn(), Kit.button_with_on(Ev, th, [Ui.btn_ghost{}], "", opt(Web.Attr<Ev>, current, Web.attr{"aria-current", "page"}, Web.attr{"type", "button"} <> ons),
+    bot_picture_on(Ev, th, shape, colour, initial, "") <> text_in(Ev, "span", pick(String, unread, "side__text is-unread", "side__text"), pick(View.Look, unread, LC.side_text_unread(), LC.side_text()), name) <> opt(View.Node<Ev>, primary, Kit.icon_with_on(Ev, th, [Ui.icon_sm{}], "", [Web.attr{"role", "img"}, Web.attr{"aria-label", "Main Bot"}], "star"), [text_in(Ev, "span", "detail", LC.side_state(th), state), Kit.dot_with_on(Ev, th, dot, [Web.attr{"role", "img"}, Web.attr{"aria-label", state}])]))))]}
+
 def side_bot_pic_on(-Ev: Data, +th: Look.Theme, +id: U32, +name: String, +initial: String, +shape: String, +colour: String, +primary: Bool, +unread: Bool, +state: String, +dot: List<&2, Ui.Dot>, +current: Bool, +msg: Ev) -> View.Node<Ev>:
-  View.el{"div", [Web.attr{"class", "side__row"}], LC.side_col(), [mk(Ev, id, Kit.relay(Ev, LC.side_btn(), Kit.button_with_on(Ev, th, [Ui.btn_ghost{}], "", opt(Web.Attr<Ev>, current, Web.attr{"aria-current", "page"}, [Web.attr{"type", "button"}, Web.on{Web.click{msg}}]),
-    bot_picture_on(Ev, th, shape, colour, initial, "") <> text_in(Ev, "span", pick(String, unread, "side__text is-unread", "side__text"), pick(View.Look, unread, LC.side_text_unread(), LC.side_text()), name) <> opt(View.Node<Ev>, primary, Kit.icon_with_on(Ev, th, [Ui.icon_sm{}], "", [Web.attr{"role", "img"}, Web.attr{"aria-label", "Main Bot"}], "star"), [Kit.says_on(Ev, th, "span", "detail", state), Kit.dot_with_on(Ev, th, dot, [Web.attr{"role", "img"}, Web.attr{"aria-label", state}])]))))]}
+  side_bot_row_on(Ev, th, id, name, initial, shape, colour, primary, unread, state, dot, current, [Web.on{Web.click{msg}}])
+
+# A Bot's row while its name is edited in place: its picture and a one-line field (FIELD_ID, VALUE;
+# typing sends `typing`, a key `keyed`), and the hub's refusal under it when there is one.
+def side_bot_edit_on(-Ev: Data, +th: Look.Theme, +shape: String, +colour: String, +name: String, +field_id: String, +value: String, +hint: String, +err: String, +typing: Ev, +keyed: Ev) -> View.Node<Ev>:
+  View.el{"div", [Web.attr{"class", "side__row"}], LC.side_col(), Kit.relay(Ev, [View.dir{View.row{}}, View.gap{T.space_2()}, View.align{View.center{}}, View.width{View.fill{1}}, View.pad{T.border_width(), T.space_2(), T.border_width(), T.space_2()}], View.el{"div", [], LC.side_col(), [bot_pic_on(Ev, th, shape, colour, name), Kit.relay(Ev, [View.width{View.fill{1}}, View.min_w{0}], rule_input_on(Ev, th, field_id, value, hint, hint, typing, keyed))]}) <> opt(View.Node<Ev>, Bool.not(String.is_empty(err)), Kit.relay(Ev, [View.pad{0, T.space_2(), 0, T.space_2()}], Kit.says_on(Ev, th, "p", "detail", err)), [])}
+
+# A small menu at a box (the node marked `at`: a Bot's row), under it and lined up with its start, kept
+# inside the window by the layout (it opens upward when there is no room below); a click outside it
+# (on a clear shade over the window) sends `close`: <div class="menu" role="menu">(items)</div>.
+def menu_at_on(-Ev: Data, +th: Look.Theme, +at: U32, +close: Ev, +items: List<&2, View.Node<Ev>>) -> List<&2, View.Node<Ev>>:
+  [View.layer{T.layer_side(), View.window{View.inset{0}, View.inset{0}, View.inset{0}, View.inset{0}}, View.el{"div", [Web.attr{"class", "menu-shade"}, Web.attr{"aria-hidden", "true"}, Web.on{Web.click{close}}, Web.on{Web.pointer_down{close}}], LC.clear_shade(), []}},
+   View.layer{T.layer_menu(), View.below{at, View.start{}, T.space_1()}, View.el{"div", [Web.attr{"class", "menu"}, Web.attr{"role", "menu"}], Look.menu(th, []), items}}]
+
+# A menu's item marked `id`: its words; a click sends `msg`, a key `keyed` (the arrows move between
+# items).
+def menu_item_with_on(-Ev: Data, +th: Look.Theme, +id: U32, +label: String, +msg: Ev, +keyed: Ev) -> View.Node<Ev>:
+  mk(Ev, id, View.el{"button", [Web.attr{"class", "menu__item"}, Web.attr{"role", "menuitem"}, Web.attr{"type", "button"}, Web.on{Web.click{msg}}, Web.on{Web.key_down{keyed}}], Look.with_lay([View.width{View.fill{1}}], Look.menu_item(th, False{})), [Kit.menu_label(Ev, label, Look.menu_label())]})
+
+# The top bar with the Bot's picture before its name (otherwise topbar_with_on).
+def topbar_pic_with_on(-Ev: Data, +th: Look.Theme, +id: U32, +name: String, +shape: String, +colour: String, +state: String, +details: Ev) -> View.Node<Ev>:
+  el(Ev, "div", "toolbar", LC.toolbar(th), [Kit.relay(Ev, [View.pad{0, 0, 0, T.space_2()}], bot_pic_on(Ev, th, shape, colour, name)), mk(Ev, id, Kit.relay(Ev, [View.pad{T.border_width(), (T.space_2() + T.border_width() : U32), T.border_width(), (T.space_2() + T.border_width() : U32)}], Kit.button_with_on(Ev, th, [Ui.btn_ghost{}], "", [Web.attr{"type", "button"}, Web.attr{"aria-label", "View conversation details"}, Web.on{Web.click{details}}], [Kit.says_on(Ev, th, "span", "item-title", name)]))),
+    Kit.says_on(Ev, th, "span", "detail", state), el(Ev, "div", "toolbar__spacer", LC.spacer(), []), mk(Ev, (id + 2 : U32), Kit.icon_button_on(Ev, th, [Ui.btn_ghost{}, Ui.btn_icon{}], "Details", "info", details))])
 
 # The side bar's head: the label ("Bots") and, at its end, the New Bot button (an icon button, "plus",
 # named LABEL), marked `id`: <h2 class="side__label side__text">Bots</h2><div class="toolbar__spacer"></div>
