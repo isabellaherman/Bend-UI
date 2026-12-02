@@ -759,3 +759,42 @@ def card_field() -> View.Look:
 # card.
 def card_fields(+n: U32) -> View.Look:
   View.look([View.gap{T.space_2()}, View.max_h{(n * card_line() + 2 * T.space_3() : U32)}, View.align{View.stretch{}}, block()], [], [], [])
+
+# ---------- A Bot's picture, Create New Bot ----------
+
+# A Bot's picture's box: avatar_size square, its shape inside, its rows centred (a stack of rows for the
+# shapes the layout cannot draw as one box: see KIT_CHAT's bot_picture_on).
+def picture() -> View.Look:
+  View.look([View.width{View.fix{T.avatar_size()}}, View.height{View.fix{T.avatar_size()}}, View.align{View.center{}}, View.justify{View.pack_center{}}], [], [], [])
+
+# One box of the picture, `w` by `h`, filled with `c`, its corners `r`.
+def picture_box(+w: U32, +h: U32, +c: U32, +r: U32) -> View.Look:
+  View.look([View.width{View.fix{w}}, View.height{View.fix{h}}], [View.bg{c}, View.radius{r}], [], [])
+
+# A round or square picture with the Bot's initial, as `.avatar` (avatar_size, the letter centred,
+# text_xs semibold, ringed avatar_ring in the surface) in the given fill and ink, corners `r`.
+def picture_face(+r: U32, +fill: U32, +ink: U32, +ring: U32) -> View.Look:
+  View.look([View.dir{View.row{}}, View.width{View.fix{T.avatar_size()}}, View.height{View.fix{T.avatar_size()}}, View.align{View.center{}}, View.justify{View.pack_center{}}],
+    [View.bg{fill}, View.radius{r}, View.clip{}, View.ring{T.avatar_ring(), ring, 0}],
+    [View.size{T.text_xs()}, View.face{Face.semibold()}, View.line{View.lh_pct{100}}, View.color{ink}], [])
+
+# A side bar row's name with unread activity: the side text in the semibold face.
+def side_text_unread() -> View.Look:
+  View.look([View.min_w{0}], [], [View.wrapping{View.ellipsis{}}, View.face{Face.semibold()}], [])
+
+# The Create New Bot dialog: `w` wide, centred over the shade, on the surface with a border and the
+# panel's corners, space_5 between its parts and panel_padding in.
+def dialog(+th: Look.Theme, +w: U32) -> View.Look:
+  View.look([View.width{View.fix{w}}, View.gap{T.space_5()}, View.pad_all{T.panel_padding()}, View.align{View.stretch{}}],
+    [View.bg{col(th, Look.c_surface{})}, View.border{T.border_width(), col(th, Look.c_border{})}, View.radius{T.radius_lg()}, View.shadow{}], [], [])
+
+def dialog_w() -> U32:
+  420
+
+# The dialog's buttons: a row at its end, space_2 apart.
+def dialog_buttons() -> View.Look:
+  View.look([View.dir{View.row{}}, View.gap{T.space_2()}, View.justify{View.pack_end{}}, block()], [], [], [])
+
+# A picker's choices: a row that wraps, space_1 apart.
+def picker() -> View.Look:
+  View.look([View.dir{View.row{}}, View.gap{T.space_1()}, View.wrap_rows{}, block()], [], [], [])

@@ -76,3 +76,4 @@ def L.rule_text_grows(): {==}
 def L.switch_markup(): {==}
 def L.switch_look(): {==}
 def L.card_field_markup(): {==}
+def L.picture_rows(): {==}

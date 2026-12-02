@@ -562,3 +562,21 @@ law switch_look:
 law card_field_markup:
   {(draw(K.card_field_on(Ev, Look.light{}, "Instructions", "line 1\n  line 2")), draw(K.says_pre_on(Ev, Look.light{}, "a\nb")))
     == (dv("card-field", [sp("detail", "Instructions"), node("p", [at("class", "pre")], [txt("line 1\n  line 2")])]), node("p", [at("class", "pre")], [txt("a\nb")])) : Web.HTML<Ev> & Web.HTML<Ev>}
+
+# ---------- A Bot's picture ----------
+
+def max_of(xs: List<&2, U32>) -> U32:
+  match xs:
+    case Nil{}:
+      0
+    case Con{+x, rest}:
+      U32.max(x, max_of(rest))
+
+def rows_ok(+shape: String) -> U32 & U32:
+  (U32.from_nat(List.length(&2, U32, K.picture.rows(shape))), max_of(K.picture.rows(shape)))
+
+# LAW: a triangle, a diamond and a hexagon are 20 rows one pixel tall, none wider than the 20 px
+# picture; a circle and a square are one box (no rows).
+law picture_rows:
+  {(rows_ok("triangle"), rows_ok("diamond"), rows_ok("hexagon"), rows_ok("circle"), T.avatar_size())
+    == ((20, 20), (20, 20), (20, 20), (0, 0), 20) : (U32 & U32) & (U32 & U32) & (U32 & U32) & (U32 & U32) & U32}
