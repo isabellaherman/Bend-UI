@@ -325,12 +325,35 @@ def to_end(-Ev: Data, +s: Shell<Ev>, +id: U32) -> Shell<Ev>:
     case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
       Shell{Stage.to_end(Ev, st, id), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}
 
+# Where the scroll with this id shows (STAGE.bend's `Place`: at its end, a virtual list's top row by key
+# and how far into it, or a plain scroll's offset); None when it was not on the screen at the last draw.
+# The app keeps it (a Bot's conversation when the person switches Bots) and gives it back to `put_place`.
+def place(-Ev: Data, +s: Shell<Ev>, +id: U32) -> Maybe<&2, Stage.Place>:
+  match s:
+    case Shell{st, c, None{}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      None{}
+    case Shell{+st, c, Some{+o}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      Stage.place(Ev, st, o, id)
+
+def kept.shell(-Ev: Data, +k: Stage.Kept<Ev>, +s: Shell<Ev>) -> Shell<Ev>:
+  match k s:
+    case Stage.Kept{st2, c2} Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      Shell{st2, c2, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}
+
+# The scroll with this id put back at a place `place` read, at the next draw (clamped; at the end it
+# stays at the end; a virtual list's row found by its key in the content then). An id that was no
+# scroll on the screen at the last draw: nothing. It counts as a change: the next draw lays out.
+def put_place(-Ev: Data, +s: Shell<Ev>, +id: U32, +p: Stage.Place) -> Shell<Ev>:
+  match s:
+    case Shell{+st, +c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      kept.shell(Ev, Stage.place.set(Ev, st, c, id, p), s)
+
 # The app moves the focus (APP.bend's focus{id}); the field it leaves sends its change with the next
 # frame's messages.
 def focus(-Ev: Data, +s: Shell<Ev>, +id: U32) -> Shell<Ev>:
   match s:
     case Shell{st, c, None{}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
-      s
+      Shell{Stage.want(Ev, st, id), c, None{}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}
     case Shell{st, c, Some{+o}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
       focus.with(Ev, Stage.focus(Ev, st, o, id), Shell{st, c, Some{o}, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp})
 
@@ -521,12 +544,19 @@ def draw.laid(-Ev: Data, +ls: LS<Ev>, +o: Maybe<&2, Layout.Out<Ev>>, +colors: La
       +sc = Stage.px.scale(sp)
       draw.done(Ev, paint.by(full, acc.any(a), (w * sc : U32), (h * sc : U32), Layout.colors.bg(colors), Layout.laid.items(Ev, ln), area.px(acc.area(a), sc), old), s2, out, ff, w, h, pe, la, sp)
 
+# After the layout: a field the layout just gave the focus to (one the app focused in a layer it opened
+# in the same frame) is read from the view at once, so the next event's text reaches it.
+def ls.sync(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +ls: LS<Ev>, +st: St, +root: View.Node<Ev>) -> LS<Ev>:
+  match ls:
+    case LS{+s2, +out}:
+      LS{draw.sync(~St, ~Ev, ~part, Bool.not(U32.is_eq(Stage.fid(Ev, s2), 0)) && Bool.not(Stage.fd.known(Stage.s.fd(Ev, s2))), s2, st, root), out}
+
 def draw.go(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +st: St, +root: View.Node<Ev>, +pen: View.Pen, +colors: Layout.Colors, +changed: Bool, +sh: Shell<Ev>, +old: Image) -> Drawn<Ev>:
   match sh:
     case Shell{+s0, +c, +o, +ff, +w, +h, +pe, +la, +ph, +pp, +pf, +pv, hw, ar, +sp}:
       +fid = Stage.fid(Ev, s0)
       +s1 = draw.sync(~St, ~Ev, ~part, Bool.not(U32.is_eq(fid, 0)) && (changed || Stage.edited(Ev, s0) || Bool.not(Stage.fd.known(Stage.s.fd(Ev, s0)))), s0, st, root)
-      draw.laid(Ev, lay(~St, ~Ev, ~part, st, root, pen, colors, ff, w, h, Stage.px.scale(sp), s1, c), o, colors, changed, ff, w, h, pe, la, ph, pp, pf, pv, sp, old)
+      draw.laid(Ev, ls.sync(~St, ~Ev, ~part, lay(~St, ~Ev, ~part, st, root, pen, colors, ff, w, h, Stage.px.scale(sp), s1, c), st, root), o, colors, changed, ff, w, h, pe, la, ph, pp, pf, pv, sp, old)
 
 def out.again(-Ev: Data, +m: Maybe<&2, Layout.Out<Ev>>) -> Bool:
   match m:
@@ -555,7 +585,8 @@ def draw(~St: Data, ~Ev: Data, ~part: @+s: St -> @+k: U32 -> View.Node<Ev>, +st:
   match sh:
     case Shell{+s, c, +o, ff, w, h, pe, la, +ph, +pp, +pf, +pv, hw, ar, sp}:
       +again = out.again(Ev, o)
-      +need = changed || again || Bool.not(u32s.eq([pv, ph, pp, pf], sig(Ev, s)))
+      +unknown = Bool.not(U32.is_eq(Stage.fid(Ev, s), 0)) && Bool.not(Stage.fd.known(Stage.s.fd(Ev, s)))
+      +need = changed || again || unknown || Bool.not(u32s.eq([pv, ph, pp, pf], sig(Ev, s)))
       draw.if(~St, ~Ev, ~part, need, st, root, pen, colors, changed, sh, old)
 
 # ---------- The loop ----------

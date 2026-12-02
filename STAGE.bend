@@ -9,6 +9,8 @@
 #   st    = Stage.sync(Ev, st, fld)              the focused field as the app holds it (below)
 #   st    = Stage.took(Ev, st, out)              what the layout answered (Layout.Out)
 #   fed   = Stage.focus(Ev, st, out, id)          the app moves the focus (APP.bend's `focus{id}`)
+#   pl    = Stage.place(Ev, st, out, id)          where a scroll shows (Place), to keep it
+#   kept  = Stage.place.set(Ev, st, cache, id, pl) put it back at the next layout
 #
 # `out` is always the last `Layout.Out`: what is on the screen. Each `Told{msg, input}` is a
 # handler's message and what the web would hand to the app's `on_input` with it: None for a click
@@ -71,6 +73,9 @@
 #   but shows no state. Leave clears it; it is found again after every layout (a scroll moved what is
 #   under the pointer).
 # - Press: the front-most id under the main button's down, until its up (or Lost).
+# - Control with the main button is the Mac's secondary click: it is delivered as button 2 (pointer_down
+#   and pointer_up with W3C's buttons 2; no click, no focus, no press). Web.bend has no context-menu
+#   event: an app opens its own menu layer from pointer_down with buttons 2.
 # - Click: the main button down and up on the same node with a click handler (the front-most one under
 #   the point's path, known by its id and box), sent along the path under the up. Down on one node and up
 #   on another sends no click (the web sends it to their common ancestor). Another button never clicks.
@@ -81,6 +86,9 @@
 #   (1 main, 2 right, 4 middle), mods as for keys. A down on a node that also has pointer_move or
 #   pointer_up captures the pointer to it (the web's setPointerCapture, there the outermost such node
 #   wins; here the innermost): its moves and its up go to it and its ancestors until the up.
+# - The app's `focus` on an id the last layout did not have (a layer it opens in the same frame) is kept
+#   and given by the next layout, shown, a field's caret at its end; the shell then reads the field at
+#   once, so the next event's text reaches it. An id the next layout does not have either is dropped.
 # - Focus: a press of the main button on a field focuses it and places the caret (Text.index_at /
 #   index_back on its Para); Shift extends the selection, a double click selects the word, a triple
 #   the paragraph, and moving with the button down extends from where the press began (by words after
@@ -205,7 +213,7 @@ type Hold<-Ev: Data> is Data:
 # something the layout draws changes, other than hover, press and focus (the caret, a scroll, the
 # window's focus): the shell lays out and paints the whole frame when it moved.
 type Stage<-Ev: Data> is Data:
-  Stage{ptr: Ptr, foc: Foc, fd: Fd, clk: Clk, hold: Hold<Ev>, mods: U32, scrolls: IMap.IMap<&2, Layout.Scrolled>, rev: U32, rem: IMap.IMap<&2, Layout.Scrolled>, dirty: Bool, space: U32, prior: Edit.Ed}
+  Stage{ptr: Ptr, foc: Foc, fd: Fd, clk: Clk, hold: Hold<Ev>, mods: U32, scrolls: IMap.IMap<&2, Layout.Scrolled>, rev: U32, rem: IMap.IMap<&2, Layout.Scrolled>, dirty: Bool, space: U32, prior: Edit.Ed, want: U32}
 
 # What one event gives: the stage, the messages, whether the next event must wait for a layout, and
 # whether the window asked to close.
@@ -279,128 +287,145 @@ def hold0(-Ev: Data) -> Hold<Ev>:
 
 # The stage of a window just opened: nothing hovered, pressed or focused, the window focused.
 def stage0(-Ev: Data) -> Stage<Ev>:
-  Stage{ptr0(), foc0(), fd0(), clk0(), hold0(Ev), 0, IMap.new(&2, Layout.Scrolled), 0, IMap.new(&2, Layout.Scrolled), False{}, 0, Edit.Ed{"", 0, 0, False{}, Edit.nogoal()}}
+  Stage{ptr0(), foc0(), fd0(), clk0(), hold0(Ev), 0, IMap.new(&2, Layout.Scrolled), 0, IMap.new(&2, Layout.Scrolled), False{}, 0, Edit.Ed{"", 0, 0, False{}, Edit.nogoal()}, 0}
 
 def s.ptr(-Ev: Data, +s: Stage<Ev>) -> Ptr:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       p
 
 def s.foc(-Ev: Data, +s: Stage<Ev>) -> Foc:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       f
 
 def s.fd(-Ev: Data, +s: Stage<Ev>) -> Fd:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       d
 
 def s.clk(-Ev: Data, +s: Stage<Ev>) -> Clk:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       c
 
 def s.hold(-Ev: Data, +s: Stage<Ev>) -> Hold<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       h
 
 def s.mods(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       m
 
 def s.scrolls(-Ev: Data, +s: Stage<Ev>) -> IMap.IMap<&2, Layout.Scrolled>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       sc
 
 def s.rev(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       r
 
 def with.ptr(-Ev: Data, +s: Stage<Ev>, +x: Ptr) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{x, f, d, c, h, m, sc, r, rm, dt, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{x, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}
 
 def with.foc(-Ev: Data, +s: Stage<Ev>, +x: Foc) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, x, d, c, h, m, sc, r, rm, dt, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, x, d, c, h, m, sc, r, rm, dt, sp, pr, wn}
 
 def with.fd(-Ev: Data, +s: Stage<Ev>, +x: Fd) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, x, c, h, m, sc, r, rm, dt, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, x, c, h, m, sc, r, rm, dt, sp, pr, wn}
 
 def with.clk(-Ev: Data, +s: Stage<Ev>, +x: Clk) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, d, x, h, m, sc, r, rm, dt, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, x, h, m, sc, r, rm, dt, sp, pr, wn}
 
 def with.hold(-Ev: Data, +s: Stage<Ev>, +x: Hold<Ev>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, d, c, x, m, sc, r, rm, dt, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, x, m, sc, r, rm, dt, sp, pr, wn}
 
 def with.mods(-Ev: Data, +s: Stage<Ev>, +x: U32) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, d, c, h, x, sc, r, rm, dt, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, h, x, sc, r, rm, dt, sp, pr, wn}
 
 def with.scrolls(-Ev: Data, +s: Stage<Ev>, +x: IMap.IMap<&2, Layout.Scrolled>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, d, c, h, m, x, r, rm, dt, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, h, m, x, r, rm, dt, sp, pr, wn}
 
 def s.rem(-Ev: Data, +s: Stage<Ev>) -> IMap.IMap<&2, Layout.Scrolled>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       rm
 
 def s.dirty(-Ev: Data, +s: Stage<Ev>) -> Bool:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       dt
 
 def s.space(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       sp
 
 def with.rem(-Ev: Data, +s: Stage<Ev>, +x: IMap.IMap<&2, Layout.Scrolled>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, d, c, h, m, sc, r, x, dt, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, h, m, sc, r, x, dt, sp, pr, wn}
 
 def with.dirty(-Ev: Data, +s: Stage<Ev>, +x: Bool) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, d, c, h, m, sc, r, rm, x, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, h, m, sc, r, rm, x, sp, pr, wn}
 
 def s.prior(-Ev: Data, +s: Stage<Ev>) -> Edit.Ed:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
       pr
 
 def with.prior(-Ev: Data, +s: Stage<Ev>, +x: Edit.Ed) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, x}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, x, wn}
+
+def s.want(-Ev: Data, +s: Stage<Ev>) -> U32:
+  match s:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      wn
+
+def with.want0(-Ev: Data, +s: Stage<Ev>) -> Stage<Ev>:
+  match s:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, 0}
+
+# The app asked for the focus on an id the last layout did not have (a layer it opens in the same frame
+# with a field in it): the next layout gives it (`took`), and `rev` moves so that layout happens.
+def want(-Ev: Data, +s: Stage<Ev>, +id: U32) -> Stage<Ev>:
+  match s:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, h, m, sc, (r + 1 : U32), rm, dt, sp, pr, id}
 
 def with.space(-Ev: Data, +s: Stage<Ev>, +x: U32) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, d, c, h, m, sc, r, rm, dt, x, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, h, m, sc, r, rm, dt, x, pr, wn}
 
 # The stage with `rev` moved on when `moved`.
 def bump(-Ev: Data, +s: Stage<Ev>, +moved: Bool) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr}:
-      Stage{p, f, d, c, h, m, sc, (r + pick(U32, moved, 1, 0) : U32), rm, dt, sp, pr}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+      Stage{p, f, d, c, h, m, sc, (r + pick(U32, moved, 1, 0) : U32), rm, dt, sp, pr, wn}
 
 def ptr.x(+p: Ptr) -> U32:
   match p:
@@ -1712,7 +1737,10 @@ def key.up(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +c: U32) -> Fed<Ev>:
 def feed.key(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +c: U32, +down: Bool) -> Fed<Ev>:
   pick(Fed<Ev>, is_mod(c), key.mod(Ev, s, out, c, down), pick(Fed<Ev>, down, key.down(Ev, s, out, c), key.up(Ev, s, out, c)))
 
-def feed.press(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +x: U32, +y: U32, +t: U32, +b: U32, +down: Bool) -> Fed<Ev>:
+# Control with the main button is the Mac's secondary click: it goes as button 2 (W3C's right button),
+# so it gives pointer_down / pointer_up with buttons 2 and no click, no focus, no press.
+def feed.press(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +x: U32, +y: U32, +t: U32, +b0: U32, +down: Bool) -> Fed<Ev>:
+  +b = pick(U32, U32.is_eq(b0, 0) && ctrl(s.mods(Ev, s)), 2, b0)
   pick(Fed<Ev>, down, press.down(Ev, s, out, x, y, t, b), press.up(Ev, s, out, x, y, b))
 
 def feed.scroll(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +x: U32, +y: U32, +dx: U32, +dy: U32) -> Fed<Ev>:
@@ -1879,7 +1907,7 @@ def points(+es: List<&2, Event>, +p: Px) -> Pts:
 # is not in the focus order (gone, disabled, a scroll) is ignored.
 def focus(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +id: U32) -> Fed<Ev>:
   +fl = is_field_id(Ev, out, id)
-  pick(Fed<Ev>, has(Layout.out.focus(Ev, out), id) && Bool.not(U32.is_eq(id, 0)), fed.reveal(Ev, sf.fed(Ev, refocus(Ev, s, out, id, True{}, fl, at_end(), at_end(), False{}), fl, Nil{}), out, id), fed0(Ev, s))
+  pick(Fed<Ev>, has(Layout.out.focus(Ev, out), id) && Bool.not(U32.is_eq(id, 0)), fed.reveal(Ev, sf.fed(Ev, refocus(Ev, s, out, id, True{}, fl, at_end(), at_end(), False{}), fl, Nil{}), out, id), fed0(Ev, pick(Stage<Ev>, U32.is_eq(id, 0), s, want(Ev, s, id))))
 
 # ---------- What the shell tells ----------
 
@@ -1980,7 +2008,23 @@ def first.u(+xs: List<&2, U32>) -> U32:
     case Con{x, rest}:
       x
 
-def took(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>) -> Stage<Ev>:
+def sf.stage(-Ev: Data, +r: SF<Ev>) -> Stage<Ev>:
+  match r:
+    case SF{st, t}:
+      st
+
+# A focus the app asked for an id the layout before did not have: given now if this layout has the id
+# in its focus order (shown, a field's caret at its end), else dropped. (The change a field left then
+# sends is not told: `took` tells nothing.)
+def took.want(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>) -> Stage<Ev>:
+  +id = s.want(Ev, s)
+  +s0 = with.want0(Ev, s)
+  +fl = is_field_id(Ev, out, id)
+  +ok = Bool.not(U32.is_eq(id, 0)) && has(Layout.out.focus(Ev, out), id)
+  pick(Stage<Ev>, ok, bump(Ev, reveal(Ev, sf.stage(Ev, refocus(Ev, s0, out, id, True{}, fl, at_end(), at_end(), False{})), out, id), True{}), s0)
+
+def took(-Ev: Data, +s0: Stage<Ev>, +out: Layout.Out<Ev>) -> Stage<Ev>:
+  +s = took.want(Ev, s0, out)
   +s1 = took.with(Ev, s, took.scrolls(Layout.out.scrolls(Ev, out), s.scrolls(Ev, s), IMap.new(&2, Layout.Scrolled), False{}))
   +f = s.foc(Ev, s1)
   +gone = Bool.not(U32.is_eq(foc.id(f), 0)) && Bool.not(has(Layout.out.focus(Ev, out), foc.id(f)))
@@ -2004,3 +2048,109 @@ def took(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>) -> Stage<Ev>:
 def to_end(-Ev: Data, +s: Stage<Ev>, +id: U32) -> Stage<Ev>:
   +m = IMap.find.go(Layout.Scrolled, IMap.path(id), s.scrolls(Ev, s))
   pick(Stage<Ev>, Maybe.is_some(&2, Layout.Scrolled, m), bump(Ev, with.rem(Ev, with.scrolls(Ev, s, IMap.set(&2, Layout.Scrolled, s.scrolls(Ev, s), id, Layout.Scrolled{sc.x(IMap.at(Layout.Scrolled, Layout.scroll0(), s.scrolls(Ev, s), id)), 2147483647, True{}})), IMap.del(&2, Layout.Scrolled, s.rem(Ev, s), id)), True{}), s)
+
+# ---------- A scroll's place, read and set by the app ----------
+
+# Where a scroll shows, in a form that survives a relayout and a change of content:
+# - place_end: at its end (a chat at its latest line); set again, it goes to the end (stuck, for a
+#   `stick` scroll) whatever the content then is;
+# - place_row: a virtual list's row at the view's top, by its part key, and how far into it the view
+#   starts (LAYOUT.bend's anchor), with the offset in pixels for when that row is gone;
+# - place_px: a plain scroll's offset in pixels (x, y).
+type Place is Data:
+  place_end{}
+  place_row{key: U32, dy: U32, x: U32, y: U32}
+  place_px{x: U32, y: U32}
+
+def so.find(os: List<&2, Layout.ScrollOut>, +id: U32) -> Maybe<&2, Layout.ScrollOut>:
+  match os:
+    case Nil{}:
+      None{}
+    case Con{+o, rest}:
+      pick(Maybe<&2, Layout.ScrollOut>, U32.is_eq(so.id(o), id), Some{o}, so.find(rest, id))
+
+def place.vs(-Ev: Data, +m: Maybe<&2, Layout.VS<Ev>>, +x: U32, +y: U32) -> Place:
+  match m:
+    case Some{Layout.VS{g, p, n, cs, est, ms, mc, r0, r1, cw, ai, +ak, +aok, +ad, oy}}:
+      pick(Place, aok, place_row{ak, ad, x, y}, place_px{x, y})
+    case _:
+      place_px{x, y}
+
+def place.of(-Ev: Data, +m: Maybe<&2, Layout.ScrollOut>, +out: Layout.Out<Ev>, +id: U32) -> Maybe<&2, Place>:
+  match m:
+    case None{}:
+      None{}
+    case Some{Layout.ScrollOut{i, vw, +vh, cw, +ch, +ox, +oy, dy}}:
+      +end = (ch > vh : U32) && (oy >= sub0(ch, vh) : U32)
+      Some{pick(Place, end, place_end{}, place.vs(Ev, IMap.find.go(Layout.VS<Ev>, IMap.path(id), Layout.cache.panes(Ev, Layout.out.cache(Ev, out))), ox, oy))}
+
+# Where the scroll with this id shows on the screen `out` (the last layout); None when it is not there.
+# A scroll whose content fits its view is not "at its end": it reads as its offset (0).
+def place(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +id: U32) -> Maybe<&2, Place>:
+  place.of(Ev, so.find(Layout.out.scrolls(Ev, out), id), out, id)
+
+# The index of the row with this key in a virtual list's chunks (4294967295: none).
+def rows.index(-Ev: Data, rs: List<&2, Layout.Row<Ev>>, +key: U32, +i: U32) -> U32:
+  match rs:
+    case Nil{}:
+      4294967295
+    case Con{Layout.Row{mid, +k, v, h, w, m, e}, rest}:
+      pick(U32, U32.is_eq(k, key), i, rows.index(Ev, rest, key, (i + 1 : U32)))
+
+def chunks.index(-Ev: Data, cs: List<&2, Layout.Chunk<Ev>>, +key: U32, +i: U32) -> U32:
+  match cs:
+    case Nil{}:
+      4294967295
+    case Con{Layout.Chunk{+n, hs, nu, rs}, rest}:
+      +j = rows.index(Ev, rs, key, i)
+      pick(U32, U32.is_eq(j, 4294967295), chunks.index(Ev, rest, key, (i + n : U32)), j)
+
+# The virtual list anchored on the row with this key, `dy` into it, the offset asked being `y`: the next
+# layout finds that row by key (where it is then: rows above it may have come or gone) and puts the
+# view's top at its top + dy (LAYOUT.bend's anchor rule). A key that is not in the list now keeps its
+# index unknown: a list whose rows change finds it by key, one whose rows stay shows the offset `y`.
+def vs.anchor(-Ev: Data, +v: Layout.VS<Ev>, +key: U32, +dy: U32, +y: U32) -> Layout.VS<Ev>:
+  match v:
+    case Layout.VS{g, p, n, +cs, est, ms, mc, r0, r1, cw, ai, ak, aok, ad, oy}:
+      Layout.VS{g, p, n, cs, est, ms, mc, r0, r1, cw, chunks.index(Ev, cs, key, 0), key, True{}, dy, y}
+
+def cache.anchor.in(-Ev: Data, +m: Maybe<&2, Layout.VS<Ev>>, +pn: IMap.IMap<&2, Layout.VS<Ev>>, +id: U32, +key: U32, +dy: U32, +y: U32) -> IMap.IMap<&2, Layout.VS<Ev>>:
+  match m:
+    case None{}:
+      pn
+    case Some{+v}:
+      IMap.set(&2, Layout.VS<Ev>, pn, id, vs.anchor(Ev, v, key, dy, y))
+
+def cache.anchor(-Ev: Data, +c: Layout.Cache<Ev>, +id: U32, +key: U32, +dy: U32, +y: U32) -> Layout.Cache<Ev>:
+  match c:
+    case Layout.Cache{g, pa, +pn, gl}:
+      Layout.Cache{g, pa, cache.anchor.in(Ev, IMap.find.go(Layout.VS<Ev>, IMap.path(id), pn), pn, id, key, dy, y), gl}
+
+# A stage with a layout cache, as `place.set` gives them back.
+type Kept<-Ev: Data> is Data:
+  Kept{stage: Stage<Ev>, cache: Layout.Cache<Ev>}
+
+def place.px(-Ev: Data, +s: Stage<Ev>, +id: U32, +x: U32, +y: U32) -> Stage<Ev>:
+  bump(Ev, with.rem(Ev, with.scrolls(Ev, s, IMap.set(&2, Layout.Scrolled, s.scrolls(Ev, s), id, Layout.Scrolled{x, y, False{}})), IMap.del(&2, Layout.Scrolled, s.rem(Ev, s), id)), True{})
+
+def place.put(-Ev: Data, +p: Place, +s: Stage<Ev>, +c: Layout.Cache<Ev>, +id: U32) -> Kept<Ev>:
+  match p:
+    case place_end{}:
+      Kept{to_end(Ev, s, id), c}
+    case place_px{+x, +y}:
+      Kept{place.px(Ev, s, id, x, y), c}
+    case place_row{+key, +dy, +x, +y}:
+      Kept{place.px(Ev, s, id, x, y), cache.anchor(Ev, c, id, key, dy, y)}
+
+# The scroll with this id put at a place read before (`place`), applied at the next layout: at its end,
+# on the same row of a virtual list (found by key in the content then, `dy` into it), or at the offset
+# (clamped by the layout). An id the stage does not hold (no such scroll on the screen at the last
+# layout) changes nothing.
+def place.set(-Ev: Data, +s: Stage<Ev>, +c: Layout.Cache<Ev>, +id: U32, +p: Place) -> Kept<Ev>:
+  +known = Maybe.is_some(&2, Layout.Scrolled, IMap.find.go(Layout.Scrolled, IMap.path(id), s.scrolls(Ev, s)))
+  pick(Kept<Ev>, known, place.put(Ev, p, s, c, id), Kept{s, c})
+
+def kept.stage(-Ev: Data, +k: Kept<Ev>) -> Stage<Ev>:
+  match k:
+    case Kept{s, c}:
+      s

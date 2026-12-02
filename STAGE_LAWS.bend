@@ -88,6 +88,21 @@ def trees.clip() -> View.Node<Ev>:
 def trees.menu() -> View.Node<Ev>:
   View.mark{12, View.el{"div", [Web.on{Web.click{go{12}}}], View.look([], [], [], []), [clicky(10, 100, 20, []), View.layer{1, View.below{10, View.start{}, 0}, clicky(11, 100, 20, [])}]}}
 
+# Parts with keys k, k + 1, ... (a virtual list's rows: each is a line of text, 18 px).
+def pts(n: Nat, +k: U32) -> List<&2, View.Node<Ev>>:
+  match n:
+    case 0n:
+      []
+    case 1n+m:
+      View.part{k, 1} <> pts(m, (k + 1 : U32))
+
+def cat.nodes(xs: List<&2, View.Node<Ev>>, +ys: List<&2, View.Node<Ev>>) -> List<&2, View.Node<Ev>>:
+  match xs:
+    case Nil{}:
+      ys
+    case Con{x, rest}:
+      x <> cat.nodes(rest, ys)
+
 def screen(+k: U32, +v: String) -> View.Node<Ev>:
   match k:
     case 1:
@@ -118,6 +133,10 @@ def screen(+k: U32, +v: String) -> View.Node<Ev>:
       View.scroll{"div", [], sized(100, 40), 7, View.vertical{}, False{}, [field(v, 5)]}
     case 26:
       View.el{"div", [], View.look([View.width{View.fix{400}}, View.height{View.fix{300}}], [], [], []), pick(List<&2, View.Node<Ev>>, String.is_empty(v), [col([btn(1, 1), btn(2, 2)])], [col([btn(1, 1), btn(2, 2)]), View.layer{1, View.window{View.inset{0}, View.inset{0}, View.inset{0}, View.inset{0}}, col([btn(3, 3), btn(4, 4)])}])}
+    case 29:
+      View.scroll{"div", [], sized(100, 50), 7, View.vertical{}, False{}, cat.nodes(pick(List<&2, View.Node<Ev>>, String.is_empty(v), [], pts(5n, 101)), pts(30n, 1))}
+    case 28:
+      col(pick(List<&2, View.Node<Ev>>, String.is_empty(v), [btn(1, 1)], [btn(1, 1), View.layer{1, View.window{View.inset{0}, View.inset{0}, View.inset{0}, View.inset{0}}, col([field(v, 1)])}]))
     case 27:
       col([btn(1, 1), btn(2, 2), btn(5, 5), View.layer{1, View.below{1, View.start{}, 0}, View.el{"i", [], sized(100, 20), []}}])
     case 15:
@@ -174,7 +193,7 @@ def see(+ff: Face.Fonts, +k: U32, +s: Stage.Stage<Ev>, +v: String) -> Seen:
   +s2 = Stage.took(Ev, s1, out)
   +out2 = lay(ff, k, s2, v)
   +s3 = Stage.took(Ev, s2, out2)
-  pick(Seen, U32.is_eq(Stage.rev(Ev, s1), Stage.rev(Ev, s2)), Seen{s2, out}, Seen{s3, out2})
+  pick(Seen, U32.is_eq(Stage.rev(Ev, s1), Stage.rev(Ev, s2)), Seen{Stage.sync(Ev, s2, Some{fld(k, v)}), out}, Seen{Stage.sync(Ev, s3, Some{fld(k, v)}), out2})
 
 def step.on(+seen: Seen, +t: List<&2, Stage.Told<Ev>>, +v: String, +e: Stage.In, +refuse: Bool) -> Sim:
   match seen:
@@ -572,3 +591,106 @@ law tab_skips_what_a_layer_covers:
 # a layer opening over the focused #1 moves the focus to the layer's first control, #3.
 law layers_closing_and_opening_move_the_focus:
   {[fo(sim.seek(F(), 26, play(F(), 26, "x", [key(9)]), "")), fo(step(F(), 26, sim.seek(F(), 26, play(F(), 26, "x", [key(9)]), ""), key(9))), fo(sim.seek(F(), 26, play(F(), 26, "", [key(9)]), "x"))] == [0, 1, 3] : List<&2, U32>}
+
+# ---------- Focus given before the layout has the node ----------
+
+# The app opens a layer (its value becomes v, screen 28's layer holds field #5 then) and focuses #5 in the
+# same frame, before any layout has the field: the stage keeps the request and the next layout gives it.
+def sim.open_focus(+ff: Face.Fonts, +sim: Sim, +v: String) -> Sim:
+  match sim:
+    case Sim{+s, +t, v0}:
+      Sim{Stage.fed.stage(Ev, Stage.focus(Ev, s, lay(ff, 28, s, v0), 5)), t, v}
+
+# LAW: a field focused by the app in the frame its layer opens takes the next event's text.
+law focus_on_a_field_that_just_appeared_takes_text:
+  {told(fin(F(), 28, step(F(), 28, sim.open_focus(F(), play(F(), 28, "", []), "o"), text("x")))) == [Stage.Told{typed{""}, tv("ox")}] : List<&2, Stage.Told<Ev>>}
+
+# ---------- A scroll's place ----------
+
+# Screen 29: a virtual list #7 (50 px tall) of 30 parts (keys 1..30, 18 px each); with a value, five
+# parts (keys 101..105) come before them. These laws carry the layout's cache from call to call, as the
+# shell does (the virtual list's anchor lives there).
+def layc(+ff: Face.Fonts, +k: U32, +s: Stage.Stage<Ev>, +v: String, +c: Layout.Cache<Ev>) -> Layout.Out<Ev>:
+  Layout.layout(~U32, ~Ev, ~parts, 0, screen(k, v), View.pen0(), Stage.env(Ev, s, ff, 400, 300, Layout.colors.light()), c)
+
+type Tr is Data:
+  Tr{s: Stage.Stage<Ev>, out: Layout.Out<Ev>}
+
+def tr.of(+s: Stage.Stage<Ev>, +out: Layout.Out<Ev>) -> Tr:
+  Tr{Stage.took(Ev, s, out), out}
+
+def tr0(+ff: Face.Fonts, +k: U32, +v: String) -> Tr:
+  tr.of(Stage.stage0(Ev), layc(ff, k, Stage.stage0(Ev), v, Layout.cache0(Ev)))
+
+# One event, then a layout (value v).
+def tr.ev(+ff: Face.Fonts, +k: U32, +v: String, +t: Tr, +e: Stage.In) -> Tr:
+  match t:
+    case Tr{+s, +out}:
+      +s2 = Stage.fed.stage(Ev, Stage.feed.in(Ev, s, out, e))
+      tr.of(s2, layc(ff, k, s2, v, Layout.out.cache(Ev, out)))
+
+# A layout with the value v (the content changed, or not).
+def tr.lay(+ff: Face.Fonts, +k: U32, +v: String, +t: Tr) -> Tr:
+  match t:
+    case Tr{+s, +out}:
+      tr.of(s, layc(ff, k, s, v, Layout.out.cache(Ev, out)))
+
+def tr.kept(+ff: Face.Fonts, +k: U32, +v: String, +r: Stage.Kept<Ev>) -> Tr:
+  match r:
+    case Stage.Kept{+s, +c}:
+      tr.of(s, layc(ff, k, s, v, c))
+
+# The app puts scroll id at place p, then a layout.
+def tr.set(+ff: Face.Fonts, +k: U32, +v: String, +t: Tr, +id: U32, +p: Stage.Place) -> Tr:
+  match t:
+    case Tr{+s, +out}:
+      tr.kept(ff, k, v, Stage.place.set(Ev, s, Layout.out.cache(Ev, out), id, p))
+
+def tr.place(+t: Tr, +id: U32) -> Maybe<&2, Stage.Place>:
+  match t:
+    case Tr{+s, +out}:
+      Stage.place(Ev, s, out, id)
+
+def place.get(+m: Maybe<&2, Stage.Place>) -> Stage.Place:
+  match m:
+    case None{}:
+      Stage.place_px{0, 0}
+    case Some{p}:
+      p
+
+# A row place's key and how far into the row (0, 0 for any other place).
+def place.row(+p: Stage.Place) -> P2:
+  match p:
+    case Stage.place_row{k, d, x, y}:
+      P2{k, d}
+    case _:
+      P2{0, 0}
+
+def down.px(+n: U32) -> Stage.In:
+  Stage.i_scroll{10, 10, 0, Paint.neg((n * 4096 : U32))}
+
+def up.px(+n: U32) -> Stage.In:
+  Stage.i_scroll{10, 10, 0, (n * 4096 : U32)}
+
+# Scrolled 100 px down the list (row key 6 at the top, 10 px into it).
+def tr.down(+ff: Face.Fonts) -> Tr:
+  tr.ev(ff, 29, "", tr.ev(ff, 29, "", tr0(ff, 29, ""), Stage.i_move{10, 10}), down.px(100))
+
+# LAW: a place read and set again on the same content is the same place (after the person scrolled
+# elsewhere), at the same offset.
+law place_read_then_set_is_the_identity:
+  {(tr.place(tr.set(F(), 29, "", tr.ev(F(), 29, "", tr.down(F()), up.px(40)), 7, place.get(tr.place(tr.down(F()), 7))), 7), tr.place(tr.down(F()), 7)) == (tr.place(tr.down(F()), 7), Some{Stage.place_row{6, 10, 0, 100}}) : Maybe<&2, Stage.Place> & Maybe<&2, Stage.Place>}
+
+# LAW: set on content that changed (five rows came before), the list shows the same row at its top, the
+# same distance into it.
+law place_on_changed_content_lands_on_the_same_row:
+  {place.row(place.get(tr.place(tr.set(F(), 29, "x", tr.lay(F(), 29, "x", tr.ev(F(), 29, "", tr.down(F()), up.px(40))), 7, place.get(tr.place(tr.down(F()), 7))), 7))) == P2{6, 10} : P2}
+
+# LAW: a place set for an id that is no scroll on the screen is dropped; a list at its end reads as at
+# its end.
+law place_for_no_scroll_is_dropped:
+  {(Stage.rev(Ev, Stage.kept.stage(Ev, Stage.place.set(Ev, Stage.stage0(Ev), Layout.cache0(Ev), 99, Stage.place_end{}))), place.get(tr.place(tr.ev(F(), 29, "", tr.down(F()), down.px(2000)), 7))) == (0, Stage.place_end{}) : U32 & Stage.Place}
+
+# LAW: Control with the main button is a secondary click: no click, no focus.
+law control_click_is_a_secondary_click:
+  {(told(play(F(), 1, "", [key(65595), down(10, 5, 1000), up(10, 5, 1050)])), Stage.focused(Ev, stage(play(F(), 1, "", [key(65595), down(10, 5, 1000), up(10, 5, 1050)])))) == ([], 0) : List<&2, Stage.Told<Ev>> & U32}

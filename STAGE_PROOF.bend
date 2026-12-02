@@ -43,3 +43,8 @@ def L.scaled_hover_patch_is_ink_times_scale(): {==}
 def L.tab_stays_in_a_full_window_layer(): {==}
 def L.tab_skips_what_a_layer_covers(): {==}
 def L.layers_closing_and_opening_move_the_focus(): {==}
+def L.focus_on_a_field_that_just_appeared_takes_text(): {==}
+def L.place_read_then_set_is_the_identity(): {==}
+def L.place_on_changed_content_lands_on_the_same_row(): {==}
+def L.place_for_no_scroll_is_dropped(): {==}
+def L.control_click_is_a_secondary_click(): {==}
