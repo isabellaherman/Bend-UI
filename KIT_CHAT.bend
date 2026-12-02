@@ -1138,6 +1138,11 @@ def routine_row_on(-Ev: Data, +th: Look.Theme, +open_id: U32, +switch_id: U32, +
 def run_line_on(-Ev: Data, +th: Look.Theme, +open: Bool, +msg: Ev, +title: String, +sub: String, +body: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
   more_with_on(Ev, th, True{}, open, Some{msg}, line_on(Ev, th, "span", [tool_icon_on(Ev, th, "calendar"), kind_on(Ev, th, title), what_on(Ev, th, False{}, sub)]), body)
 
+# The same flat row with another icon (ICON's id): a skill used is "book-open" (a skill is a set of
+# instructions the Bot reads), not a routine's calendar.
+def run_line_icon_on(-Ev: Data, +th: Look.Theme, +icon: String, +open: Bool, +msg: Ev, +title: String, +sub: String, +body: List<&2, View.Node<Ev>>) -> View.Node<Ev>:
+  more_with_on(Ev, th, True{}, open, Some{msg}, line_on(Ev, th, "span", [tool_icon_on(Ev, th, icon), kind_on(Ev, th, title), what_on(Ev, th, False{}, sub)]), body)
+
 # Text kept as written, in the text face: <p class="pre">TEXT</p> (a skill's text, a used skill's text).
 def says_pre_on(-Ev: Data, +th: Look.Theme, +text: String) -> View.Node<Ev>:
   View.el{"p", [Web.attr{"class", "pre"}], LC.pre_text(th), [View.text{text}]}
