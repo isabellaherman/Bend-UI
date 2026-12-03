@@ -102,9 +102,10 @@
 # Limits now:
 # - The window is fixed in size (Bend's window cannot be resized) and drawn at 1x: Bend 2.0.40 cannot
 #   give a window more pixels than points; `window_scale` is the one place that changes when it can.
-# - No cursor shapes, no copy or cut, no IME composition drawn, no caret blinking (Bend gaps or v1).
-#   A paste is the app's loop's: it asks Bend's Window.paste when STAGE's `pastes` says so and feeds
-#   STAGE's `pasted` events; `run` below does not.
+# - No cursor shapes, no IME composition drawn, no caret blinking (Bend gaps or v1).
+# - The clipboard is the app's loop's: for a paste it asks Bend's Window.paste when STAGE's `pastes`
+#   says so and feeds STAGE's `pasted` events; for a copy or a cut it reads `clip` after the frame,
+#   calls Bend's Window.copy and then `clip_took`. `run` below does neither.
 
 import Base
 import ./Web.bend as Web
@@ -322,6 +323,16 @@ def ground(-Ev: Data, +s: Shell<Ev>, +ff: Text.Fbox) -> Shell<Ev>:
 # next draw it is at its end and, a `stick` scroll, stuck there following new content until the person
 # scrolls away (STAGE.bend's `to_end`). An id that is no scroll on the screen: nothing. It counts as a
 # change: the next draw lays out and paints the frame.
+# The text a copy or a cut asked to put on the clipboard (STAGE's `clip`; None: none), and the shell
+# once the app's loop wrote it there (Base's Window.copy).
+def clip(-Ev: Data, +s: Shell<Ev>) -> Maybe<&2, String>:
+  Stage.clip(Ev, sh.stage(Ev, s))
+
+def clip_took(-Ev: Data, +s: Shell<Ev>) -> Shell<Ev>:
+  match s:
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      Shell{Stage.clip.took(Ev, st), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}
+
 def to_end(-Ev: Data, +s: Shell<Ev>, +id: U32) -> Shell<Ev>:
   match s:
     case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:

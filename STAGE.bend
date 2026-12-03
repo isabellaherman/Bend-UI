@@ -131,7 +131,8 @@
 #   - PageUp / PageDown (a viewport less 40 px), Home (the start), End (the end), exactly, from any
 #     offset, with no field focused: the scroll under the pointer that can move that way.
 #   - Esc: only the key_down. Cmd+V: the shell reads the clipboard and its text comes as Text after
-#     the key (`pastes`, `pasted`). Cmd+C, Cmd+X: nothing (Bend's window does not write the clipboard).
+#     the key (`pastes`, `pasted`). Cmd+C, Cmd+X in a field: the selected text is kept for the shell,
+#     which writes the clipboard (`clip`); Cmd+X erases it.
 # - Text: inserted in a known focused field (EDIT.bend), then its input.
 # - Leaving a field whose value differs from the one at the focus (or the last change) sends its change
 #   (and its ancestors), as the browser does on blur. A field that is removed sends none. After an edit
@@ -157,7 +158,7 @@
 # - Close: reported in `Fed.close`.
 #
 # Not in v1: cursor shapes (Bend has none), tooltips, `every_ms`, scrollbars drawn, the caret
-# blinking, drag and drop, a context menu, undo, copy and cut, the input method's composition, Ctrl
+# blinking, drag and drop, a context menu, undo, a selection outside a field, the input method's composition, Ctrl
 # key bindings (Ctrl+A, Ctrl+E), focus on a scroll area.
 
 import Base
@@ -212,9 +213,10 @@ type Hold<-Ev: Data> is Data:
 
 # The stage. `mods`: a bit per modifier key held (bit k for key code 65590 + k). `rev` grows whenever
 # something the layout draws changes, other than hover, press and focus (the caret, a scroll, the
-# window's focus): the shell lays out and paints the whole frame when it moved.
+# window's focus): the shell lays out and paints the whole frame when it moved. `clip`: the text a copy
+# or a cut asked to put on the clipboard, until the shell takes it (see Copy and cut).
 type Stage<-Ev: Data> is Data:
-  Stage{ptr: Ptr, foc: Foc, fd: Fd, clk: Clk, hold: Hold<Ev>, mods: U32, scrolls: IMap.IMap<&2, Layout.Scrolled>, rev: U32, rem: IMap.IMap<&2, Layout.Scrolled>, dirty: Bool, space: U32, prior: Edit.Ed, want: U32}
+  Stage{ptr: Ptr, foc: Foc, fd: Fd, clk: Clk, hold: Hold<Ev>, mods: U32, scrolls: IMap.IMap<&2, Layout.Scrolled>, rev: U32, rem: IMap.IMap<&2, Layout.Scrolled>, dirty: Bool, space: U32, prior: Edit.Ed, want: U32, clip: Maybe<&2, String>}
 
 # What one event gives: the stage, the messages, whether the next event must wait for a layout, and
 # whether the window asked to close.
@@ -288,145 +290,160 @@ def hold0(-Ev: Data) -> Hold<Ev>:
 
 # The stage of a window just opened: nothing hovered, pressed or focused, the window focused.
 def stage0(-Ev: Data) -> Stage<Ev>:
-  Stage{ptr0(), foc0(), fd0(), clk0(), hold0(Ev), 0, IMap.new(&2, Layout.Scrolled), 0, IMap.new(&2, Layout.Scrolled), False{}, 0, Edit.Ed{"", 0, 0, False{}, Edit.nogoal()}, 0}
+  Stage{ptr0(), foc0(), fd0(), clk0(), hold0(Ev), 0, IMap.new(&2, Layout.Scrolled), 0, IMap.new(&2, Layout.Scrolled), False{}, 0, Edit.Ed{"", 0, 0, False{}, Edit.nogoal()}, 0, None{}}
 
 def s.ptr(-Ev: Data, +s: Stage<Ev>) -> Ptr:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       p
 
 def s.foc(-Ev: Data, +s: Stage<Ev>) -> Foc:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       f
 
 def s.fd(-Ev: Data, +s: Stage<Ev>) -> Fd:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       d
 
 def s.clk(-Ev: Data, +s: Stage<Ev>) -> Clk:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       c
 
 def s.hold(-Ev: Data, +s: Stage<Ev>) -> Hold<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       h
 
 def s.mods(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       m
 
 def s.scrolls(-Ev: Data, +s: Stage<Ev>) -> IMap.IMap<&2, Layout.Scrolled>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       sc
 
 def s.rev(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       r
 
 def with.ptr(-Ev: Data, +s: Stage<Ev>, +x: Ptr) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{x, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{x, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}
 
 def with.foc(-Ev: Data, +s: Stage<Ev>, +x: Foc) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, x, d, c, h, m, sc, r, rm, dt, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, x, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}
 
 def with.fd(-Ev: Data, +s: Stage<Ev>, +x: Fd) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, x, c, h, m, sc, r, rm, dt, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, x, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}
 
 def with.clk(-Ev: Data, +s: Stage<Ev>, +x: Clk) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, x, h, m, sc, r, rm, dt, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, x, h, m, sc, r, rm, dt, sp, pr, wn, cb}
 
 def with.hold(-Ev: Data, +s: Stage<Ev>, +x: Hold<Ev>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, x, m, sc, r, rm, dt, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, x, m, sc, r, rm, dt, sp, pr, wn, cb}
 
 def with.mods(-Ev: Data, +s: Stage<Ev>, +x: U32) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, h, x, sc, r, rm, dt, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, x, sc, r, rm, dt, sp, pr, wn, cb}
 
 def with.scrolls(-Ev: Data, +s: Stage<Ev>, +x: IMap.IMap<&2, Layout.Scrolled>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, h, m, x, r, rm, dt, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, m, x, r, rm, dt, sp, pr, wn, cb}
 
 def s.rem(-Ev: Data, +s: Stage<Ev>) -> IMap.IMap<&2, Layout.Scrolled>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       rm
 
 def s.dirty(-Ev: Data, +s: Stage<Ev>) -> Bool:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       dt
 
 def s.space(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       sp
 
 def with.rem(-Ev: Data, +s: Stage<Ev>, +x: IMap.IMap<&2, Layout.Scrolled>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, h, m, sc, r, x, dt, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, m, sc, r, x, dt, sp, pr, wn, cb}
 
 def with.dirty(-Ev: Data, +s: Stage<Ev>, +x: Bool) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, h, m, sc, r, rm, x, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, m, sc, r, rm, x, sp, pr, wn, cb}
 
 def s.prior(-Ev: Data, +s: Stage<Ev>) -> Edit.Ed:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       pr
 
 def with.prior(-Ev: Data, +s: Stage<Ev>, +x: Edit.Ed) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, x, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, x, wn, cb}
 
 def s.want(-Ev: Data, +s: Stage<Ev>) -> U32:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       wn
 
 def with.want0(-Ev: Data, +s: Stage<Ev>) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, 0}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, 0, cb}
+
+# The text a copy or a cut asked to put on the clipboard and the shell has not taken (None: none).
+def clip(-Ev: Data, +s: Stage<Ev>) -> Maybe<&2, String>:
+  match s:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      cb
+
+def with.clip(-Ev: Data, +s: Stage<Ev>, +x: Maybe<&2, String>) -> Stage<Ev>:
+  match s:
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, x}
+
+# The shell took the text (it wrote the clipboard): none waits.
+def clip.took(-Ev: Data, +s: Stage<Ev>) -> Stage<Ev>:
+  with.clip(Ev, s, None{})
 
 # The app asked for the focus on an id the last layout did not have (a layer it opens in the same frame
 # with a field in it): the next layout gives it (`took`), and `rev` moves so that layout happens.
 def want(-Ev: Data, +s: Stage<Ev>, +id: U32) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, h, m, sc, (r + 1 : U32), rm, dt, sp, pr, id}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, m, sc, (r + 1 : U32), rm, dt, sp, pr, id, cb}
 
 def with.space(-Ev: Data, +s: Stage<Ev>, +x: U32) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, h, m, sc, r, rm, dt, x, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, m, sc, r, rm, dt, x, pr, wn, cb}
 
 # The stage with `rev` moved on when `moved`.
 def bump(-Ev: Data, +s: Stage<Ev>, +moved: Bool) -> Stage<Ev>:
   match s:
-    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn}:
-      Stage{p, f, d, c, h, m, sc, (r + pick(U32, moved, 1, 0) : U32), rm, dt, sp, pr, wn}
+    case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
+      Stage{p, f, d, c, h, m, sc, (r + pick(U32, moved, 1, 0) : U32), rm, dt, sp, pr, wn, cb}
 
 def ptr.x(+p: Ptr) -> U32:
   match p:
@@ -1368,9 +1385,37 @@ def field.return(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +m: U32) -> Fed
   +nl = pick(Bool, fd.send(d), shift(m) || alt(m), Bool.not(cmd(m)))
   pick(Fed<Ev>, fd.one(d), commit(Ev, s, out), pick(Fed<Ev>, nl, edit(Ev, s, out, Edit.insert{"\n"}), fed0(Ev, s)))
 
+# ---------- Copy and cut ----------
+#
+# Cmd+C and Cmd+X (without Ctrl or Alt) in a known focused field with a selection: the selected text
+# is kept in the stage (`clip`) for the shell, which writes the clipboard (Base's Window.copy) and
+# says so (`clip.took`); a later copy before that replaces it. Cmd+X then erases the selection as
+# Backspace would, and the field's input is sent. With no selection both do nothing, as macOS: the
+# clipboard keeps what it had. Elsewhere than a field nothing is copied: no text outside a field can
+# be selected.
+def clip.key(+c: U32, +m: U32) -> Bool:
+  (U32.is_eq(c, 99) || U32.is_eq(c, 120)) && cmd(m) && Bool.not(ctrl(m)) && Bool.not(alt(m))
+
+def clip.some(+d: Fd) -> Bool:
+  Bool.not(U32.is_eq(fd.caret(d), fd.anchor(d)))
+
+def clip.text(+d: Fd) -> String:
+  +lo = U32.min(fd.caret(d), fd.anchor(d))
+  +hi = U32.max(fd.caret(d), fd.anchor(d))
+  String.take(String.drop(fd.value(d), U32.to_nat(lo)), U32.to_nat((hi - lo : U32)))
+
+# The stage after a copy or cut key in a known field: holding the selected text, when there is one.
+def clip.keep(-Ev: Data, +s: Stage<Ev>, +c: U32, +m: U32) -> Stage<Ev>:
+  +d = s.fd(Ev, s)
+  pick(Stage<Ev>, clip.key(c, m) && clip.some(d), with.clip(Ev, s, Some{clip.text(d)}), s)
+
+# A key's op in a known field: a cut with a selection erases it; else EDIT.bend's op for the key.
+def field.op(+d: Fd, +c: U32, +m: U32) -> Maybe<&2, Edit.Op>:
+  pick(Maybe<&2, Edit.Op>, U32.is_eq(c, 120) && clip.key(c, m) && clip.some(d), Some{Edit.erase{False{}, Edit.stop{}}}, key.op(c, m))
+
 # A key in a known focused field.
 def field.key(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +c: U32, +m: U32) -> Fed<Ev>:
-  pick(Fed<Ev>, is_return(c), field.return(Ev, s, out, m), edit.maybe(Ev, s, out, key.op(c, m)))
+  pick(Fed<Ev>, is_return(c), field.return(Ev, s, out, m), edit.maybe(Ev, clip.keep(Ev, s, c, m), out, field.op(s.fd(Ev, s), c, m)))
 
 # ---------- Scrolling ----------
 
@@ -1829,7 +1874,6 @@ def feed(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +e: Event) -> Fed<Ev>:
 #   field a line break or a tab becomes a space; a carriage return and control characters are dropped)
 #   in the focused field, and nowhere when no field is focused. The key itself still goes to the
 #   key_down handlers.
-# Copy and cut (Cmd+C, Cmd+X) still do nothing: Bend's window does not write the clipboard.
 def paste.mods(+m: U32, +e: Event) -> U32:
   match e:
     case Key{+c, d}:

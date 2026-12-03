@@ -726,3 +726,29 @@ law paste_inserts_in_the_focused_field:
   {[value(play(F(), 3, "ab", cat3(click(90, 10, 1000), ins(Stage.pasted(cmd_v(), 0, "c\nd\te\r\n"))))), value(play(F(), 4, "ab", cat3(click(90, 10, 1000), ins(Stage.pasted(cmd_v(), 0, "c\nd\te\r\n"))))), value(play(F(), 3, "ab", cat3(click(90, 10, 1000), ins(Stage.pasted([Key{65591, True{}}, Key{97, True{}}, Key{97, False{}}, Key{118, True{}}, Key{118, False{}}, Key{65591, False{}}], 0, "z"))))), value(play(F(), 3, "ab", ins(Stage.pasted(cmd_v(), 0, "c"))))]
     == ["abc d e ", "abc\nd\te\n", "z", "ab"] : List<&2, String>}
 
+# ---------- Copy and cut ----------
+
+# Cmd held, then the keys.
+def cmd_keys(+ks: List<&2, Stage.In>) -> List<&2, Stage.In>:
+  key(65591) <> ks
+
+# What a copy or a cut left: the text kept for the clipboard, and the field's value.
+type CV is Data:
+  CV{clip: Maybe<&2, String>, value: String}
+
+# The script played on screen 3 (a one-line field holding "ab"), after a click at the text's end.
+def cv(+es: List<&2, Stage.In>) -> CV:
+  CV{Stage.clip(Ev, stage(play(F(), 3, "ab", cat3(click(90, 10, 1000), es)))), value(play(F(), 3, "ab", cat3(click(90, 10, 1000), es)))}
+
+# LAW: Cmd+C in a field keeps the selected text for the clipboard and leaves the value; Cmd+X keeps
+# it and erases it; a part selected (Shift+Left from the end) is that part; a later copy replaces an
+# earlier one.
+law copy_and_cut_keep_the_selection:
+  {[cv(cmd_keys([key(97), key(99)])), cv(cmd_keys([key(97), key(120)])), cv([key(65592), key(63234), key_up(65592), key(65591), key(99)]), cv([key(65592), key(63234), key_up(65592), key(65591), key(99), key(97), key(99)])]
+    == [CV{Some{"ab"}, "ab"}, CV{Some{"ab"}, ""}, CV{Some{"b"}, "ab"}, CV{Some{"ab"}, "ab"}] : List<&2, CV>}
+
+# LAW: nothing is kept, and nothing erased, with no selection (C, X), without Cmd, or with Alt or
+# Ctrl held too; nothing is kept with no field focused; and once the shell took the text none waits.
+law copy_and_cut_need_a_selection_and_cmd:
+  {([cv(cmd_keys([key(99)])), cv(cmd_keys([key(120)])), cv([key(65591), key(97), key_up(65591), key(120)]), cv([key(65591), key(97), key(65594), key(120)]), cv([key(65591), key(97), key(65595), key(120)])], Stage.clip(Ev, stage(play(F(), 3, "ab", cmd_keys([key(97), key(99)])))), Stage.clip(Ev, Stage.clip.took(Ev, stage(play(F(), 3, "ab", cat3(click(90, 10, 1000), cmd_keys([key(97), key(99)])))))))
+    == ([CV{None{}, "ab"}, CV{None{}, "ab"}, CV{None{}, "ab"}, CV{None{}, "ab"}, CV{None{}, "ab"}], None{}, None{}) : List<&2, CV> & Maybe<&2, String> & Maybe<&2, String>}
