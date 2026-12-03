@@ -798,6 +798,13 @@ def clear_shade() -> View.Look:
 def side_state(+th: Look.Theme) -> View.Look:
   View.look([], [], [View.size{T.role_detail()}, View.line{Look.leading(T.leading_ui())}, View.color{col(th, Look.c_text_detail{})}, View.wrapping{View.nowrap{}}], [])
 
+# `.tag`: tag_height tall, tag_padding_x in on the sides, radius_sm corners, text_xs in the medium face,
+# surface-2 in text-2, on one line.
+def tag(+th: Look.Theme) -> View.Look:
+  View.look([View.dir{View.row{}}, View.height{View.fix{T.tag_height()}}, View.pad{0, T.tag_padding_x(), 0, T.tag_padding_x()}, View.align{View.center{}}],
+    [View.bg{col(th, Look.c_surface_2{})}, View.radius{T.radius_sm()}],
+    [View.size{T.text_xs()}, View.face{Face.medium()}, View.line{View.lh_pct{100}}, View.color{col(th, Look.c_text_2{})}, View.wrapping{View.nowrap{}}], [])
+
 # A side bar row's name with unread activity: the side text in the semibold face.
 def side_text_unread() -> View.Look:
   View.look([View.min_w{0}], [], [View.wrapping{View.ellipsis{}}, View.face{Face.semibold()}], [])

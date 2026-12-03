@@ -1253,6 +1253,18 @@ def bot_pic_on(-Ev: Data, +th: Look.Theme, +shape: String, +colour: String, +nam
 # words and dot, with the handlers the screen gives (a click opens the Bot; a double click renames it; a
 # right press opens its menu; a key on it: the menu's key); the state's words on one line, the name cut
 # first. side_bot_pic_on: the same with a click only.
+# <span class="tag">TEXT</span>: the design system's Tag (ui.css `.tag`): a few words in a small box.
+def tag_on(-Ev: Data, +th: Look.Theme, +text: String) -> View.Node<Ev>:
+  text_in(Ev, "span", "tag", LC.tag(th), text)
+
+# A tag between two pieces: the tag alone; nothing for no words.
+def tag.one(-Ev: Data, +th: Look.Theme, +tag: String) -> List<&2, View.Node<Ev>>:
+  match tag:
+    case "":
+      []
+    case _:
+      [tag_on(Ev, th, tag)]
+
 def side_bot_row_on(-Ev: Data, +th: Look.Theme, +id: U32, +name: String, +initial: String, +shape: String, +colour: String, +primary: Bool, +unread: Bool, +state: String, +dot: List<&2, Ui.Dot>, +current: Bool, +ons: List<&2, Web.Attr<Ev>>) -> View.Node<Ev>:
   View.el{"div", [Web.attr{"class", "side__row"}], LC.side_col(), [mk(Ev, id, Kit.relay(Ev, LC.side_btn(), Kit.button_with_on(Ev, th, [Ui.btn_ghost{}], "", opt(Web.Attr<Ev>, current, Web.attr{"aria-current", "page"}, Web.attr{"type", "button"} <> ons),
     bot_picture_on(Ev, th, shape, colour, initial, "") <> text_in(Ev, "span", pick(String, unread, "side__text is-unread", "side__text"), pick(View.Look, unread, LC.side_text_unread(), LC.side_text()), name) <> opt(View.Node<Ev>, primary, Kit.icon_with_on(Ev, th, [Ui.icon_sm{}], "", [Web.attr{"role", "img"}, Web.attr{"aria-label", "Main Bot"}], "star"), [text_in(Ev, "span", "detail", LC.side_state(th), state), Kit.dot_with_on(Ev, th, dot, [Web.attr{"role", "img"}, Web.attr{"aria-label", state}])]))))]}
@@ -1278,9 +1290,13 @@ def menu_item_with_on(-Ev: Data, +th: Look.Theme, +id: U32, +label: String, +msg
   mk(Ev, id, View.el{"button", [Web.attr{"class", "menu__item"}, Web.attr{"role", "menuitem"}, Web.attr{"type", "button"}, Web.on{Web.click{msg}}, Web.on{Web.key_down{keyed}}], Look.with_lay([View.width{View.fill{1}}], Look.menu_item(th, False{})), [Kit.menu_label(Ev, label, Look.menu_label())]})
 
 # The top bar with the Bot's picture before its name (otherwise topbar_with_on).
+# topbar_pic_with_on with a tag (TAG; "" none) after the Bot's name, before its state's words.
+def topbar_pic_tag_with_on(-Ev: Data, +th: Look.Theme, +id: U32, +name: String, +shape: String, +colour: String, +state: String, +tag: String, +details: Ev) -> View.Node<Ev>:
+  el(Ev, "div", "toolbar", LC.toolbar(th), Kit.relay(Ev, [View.pad{0, 0, 0, T.space_2()}], bot_pic_on(Ev, th, shape, colour, name)) <> (mk(Ev, id, Kit.relay(Ev, [View.pad{T.border_width(), (T.space_2() + T.border_width() : U32), T.border_width(), (T.space_2() + T.border_width() : U32)}], Kit.button_with_on(Ev, th, [Ui.btn_ghost{}], "", [Web.attr{"type", "button"}, Web.attr{"aria-label", "View conversation details"}, Web.on{Web.click{details}}], [Kit.says_on(Ev, th, "span", "item-title", name)]))) <>
+    cat(View.Node<Ev>, tag.one(Ev, th, tag), [Kit.says_on(Ev, th, "span", "detail", state), el(Ev, "div", "toolbar__spacer", LC.spacer(), []), mk(Ev, (id + 2 : U32), Kit.icon_button_on(Ev, th, [Ui.btn_ghost{}, Ui.btn_icon{}], "Details", "info", details))])))
+
 def topbar_pic_with_on(-Ev: Data, +th: Look.Theme, +id: U32, +name: String, +shape: String, +colour: String, +state: String, +details: Ev) -> View.Node<Ev>:
-  el(Ev, "div", "toolbar", LC.toolbar(th), [Kit.relay(Ev, [View.pad{0, 0, 0, T.space_2()}], bot_pic_on(Ev, th, shape, colour, name)), mk(Ev, id, Kit.relay(Ev, [View.pad{T.border_width(), (T.space_2() + T.border_width() : U32), T.border_width(), (T.space_2() + T.border_width() : U32)}], Kit.button_with_on(Ev, th, [Ui.btn_ghost{}], "", [Web.attr{"type", "button"}, Web.attr{"aria-label", "View conversation details"}, Web.on{Web.click{details}}], [Kit.says_on(Ev, th, "span", "item-title", name)]))),
-    Kit.says_on(Ev, th, "span", "detail", state), el(Ev, "div", "toolbar__spacer", LC.spacer(), []), mk(Ev, (id + 2 : U32), Kit.icon_button_on(Ev, th, [Ui.btn_ghost{}, Ui.btn_icon{}], "Details", "info", details))])
+  topbar_pic_tag_with_on(Ev, th, id, name, shape, colour, state, "", details)
 
 # The side bar's head: the label ("Bots") and, at its end, the New Bot button (an icon button, "plus",
 # named LABEL), marked `id`: <h2 class="side__label side__text">Bots</h2><div class="toolbar__spacer"></div>

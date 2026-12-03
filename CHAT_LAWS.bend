@@ -580,3 +580,13 @@ def rows_ok(+shape: String) -> U32 & U32:
 law picture_rows:
   {(rows_ok("triangle"), rows_ok("diamond"), rows_ok("hexagon"), rows_ok("circle"), T.avatar_size())
     == ((20, 20), (20, 20), (20, 20), (0, 0), 20) : (U32 & U32) & (U32 & U32) & (U32 & U32) & (U32 & U32) & U32}
+
+def bar.tagged(+tag: String) -> View.Node<Ev>:
+  K.topbar_pic_tag_with_on(Ev, Look.light{}, 0, "Research", "circle", "accent", "Idle", tag, go{})
+
+# LAW: a tag is <span class="tag">, tag_height tall; the top bar is as tall with a tag as without, and
+# with no tag it is the top bar as it was.
+law tag_markup_and_height:
+  {(draw(K.tag_on(Ev, Look.light{}, "Opus 5.5")), h_of(find(host(Kit.mark(Ev, 7, K.tag_on(Ev, Look.light{}, "Opus 5.5"))), 7)), U32.is_eq(h_of(find(host(bar.tagged("Opus 5.5")), 1)), h_of(find(host(bar.tagged("")), 1))), draw(bar.tagged("")))
+    == (sp("tag", "Opus 5.5"), 20, True{}, draw(K.topbar_pic_with_on(Ev, Look.light{}, 0, "Research", "circle", "accent", "Idle", go{}))) : Web.HTML<Ev> & U32 & Bool & Web.HTML<Ev>}
+
