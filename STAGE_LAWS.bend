@@ -694,3 +694,35 @@ law place_for_no_scroll_is_dropped:
 # LAW: Control with the main button is a secondary click: no click, no focus.
 law control_click_is_a_secondary_click:
   {(told(play(F(), 1, "", [key(65595), down(10, 5, 1000), up(10, 5, 1050)])), Stage.focused(Ev, stage(play(F(), 1, "", [key(65595), down(10, 5, 1000), up(10, 5, 1050)])))) == ([], 0) : List<&2, Stage.Told<Ev>> & U32}
+
+# ---------- Paste ----------
+
+def ins(es: List<&2, Event>) -> List<&2, Stage.In>:
+  match es:
+    case Nil{}:
+      Nil{}
+    case Con{+e, rest}:
+      Stage.in.of(e) <> ins(rest)
+
+# Cmd down, V down, V up, Cmd up.
+def cmd_v() -> List<&2, Event>:
+  [Key{65591, True{}}, Key{118, True{}}, Key{118, False{}}, Key{65591, False{}}]
+
+# LAW: the clipboard's text comes as Text right after the paste key, and the frame is said to paste.
+law paste_key_is_followed_by_the_clipboard:
+  {(ins(Stage.pasted(cmd_v(), 0, "hi")), Stage.pastes(cmd_v(), 0)) == ([key(65591), key(118), text("hi"), key_up(118), key_up(65591)], True{}) : List<&2, Stage.In> & Bool}
+
+# LAW: the paste key is V going down with Cmd held (either Cmd, held before the frame or in it, Shift
+# or not), and not with Alt or Ctrl, not V coming up, not another key, not after Cmd was let go or the
+# window lost the focus.
+law which_keys_paste:
+  {[Stage.pastes([Key{118, True{}}], 2), Stage.pastes([Key{65590, True{}}, Key{118, True{}}], 0), Stage.pastes([Key{118, True{}}], 6), Stage.pastes([Key{118, True{}}], 0), Stage.pastes([Key{118, False{}}], 2), Stage.pastes([Key{99, True{}}], 2), Stage.pastes([Key{118, True{}}], 18), Stage.pastes([Key{118, True{}}], 34), Stage.pastes([Key{65591, True{}}, Key{65591, False{}}, Key{118, True{}}], 0), Stage.pastes([Focus{False{}}, Key{118, True{}}], 2)]
+    == [True{}, True{}, True{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}] : List<&2, Bool>}
+
+# LAW: a paste is inserted where typed text would be: at the caret of the focused field, a line
+# break and a tab a space each in a one-line field and kept in a field of several lines, a carriage
+# return dropped; over the selection (Cmd+A, then Cmd+V); and nowhere with no field focused.
+law paste_inserts_in_the_focused_field:
+  {[value(play(F(), 3, "ab", cat3(click(90, 10, 1000), ins(Stage.pasted(cmd_v(), 0, "c\nd\te\r\n"))))), value(play(F(), 4, "ab", cat3(click(90, 10, 1000), ins(Stage.pasted(cmd_v(), 0, "c\nd\te\r\n"))))), value(play(F(), 3, "ab", cat3(click(90, 10, 1000), ins(Stage.pasted([Key{65591, True{}}, Key{97, True{}}, Key{97, False{}}, Key{118, True{}}, Key{118, False{}}, Key{65591, False{}}], 0, "z"))))), value(play(F(), 3, "ab", ins(Stage.pasted(cmd_v(), 0, "c"))))]
+    == ["abc d e ", "abc\nd\te\n", "z", "ab"] : List<&2, String>}
+

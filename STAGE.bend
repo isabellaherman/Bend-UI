@@ -130,7 +130,8 @@
 #     loses the focus, so a Space held then clicks (the web's blur would not).
 #   - PageUp / PageDown (a viewport less 40 px), Home (the start), End (the end), exactly, from any
 #     offset, with no field focused: the scroll under the pointer that can move that way.
-#   - Esc: only the key_down. Cmd+C, Cmd+X, Cmd+V: nothing (no clipboard in Bend).
+#   - Esc: only the key_down. Cmd+V: the shell reads the clipboard and its text comes as Text after
+#     the key (`pastes`, `pasted`). Cmd+C, Cmd+X: nothing (Bend's window does not write the clipboard).
 # - Text: inserted in a known focused field (EDIT.bend), then its input.
 # - Leaving a field whose value differs from the one at the focus (or the last change) sends its change
 #   (and its ancestors), as the browser does on blur. A field that is removed sends none. After an edit
@@ -156,7 +157,7 @@
 # - Close: reported in `Fed.close`.
 #
 # Not in v1: cursor shapes (Bend has none), tooltips, `every_ms`, scrollbars drawn, the caret
-# blinking, drag and drop, a context menu, undo, the clipboard, the input method's composition, Ctrl
+# blinking, drag and drop, a context menu, undo, copy and cut, the input method's composition, Ctrl
 # key bindings (Ctrl+A, Ctrl+E), focus on a scroll area.
 
 import Base
@@ -1814,6 +1815,51 @@ def feed.in(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +i: In) -> Fed<Ev>:
 # whether the next event must wait for a layout, and whether the window asked to close.
 def feed(-Ev: Data, +s: Stage<Ev>, +out: Layout.Out<Ev>, +e: Event) -> Fed<Ev>:
   feed.in(Ev, s, out, in.of(e))
+
+# ---------- Paste ----------
+#
+# Bend's window sends Cmd+V as a key and no Text (see the events above), and it reads the clipboard only
+# when asked (Base's Window.paste). So the shell asks, once per frame that needs it:
+# - `pastes(events, mods)`: whether the frame's events hold a paste key: V going down with Cmd held and
+#   neither Ctrl nor Alt (Shift may be held: Cmd+Shift+V pastes the same plain text). The modifiers
+#   are read as the stage holds them before the frame (`s.mods`) and as the frame's own events move
+#   them (a modifier key down or up; a window that loses the focus lets go of them all, as `win.focus`).
+# - `pasted(events, mods, text)`: the frame's events with `Text{text}` after each paste key. The stage
+#   inserts it as typed text (`feed`'s Text: EDIT.bend's insert, over the selection; in a one-line
+#   field a line break or a tab becomes a space; a carriage return and control characters are dropped)
+#   in the focused field, and nowhere when no field is focused. The key itself still goes to the
+#   key_down handlers.
+# Copy and cut (Cmd+C, Cmd+X) still do nothing: Bend's window does not write the clipboard.
+def paste.mods(+m: U32, +e: Event) -> U32:
+  match e:
+    case Key{+c, d}:
+      pick(U32, is_mod(c), pick(U32, d, (m .|. mod.bit(c) : U32), (m .&. U32.not(mod.bit(c)) : U32)), m)
+    case Focus{on}:
+      pick(U32, on, m, 0)
+    case other:
+      m
+
+def paste.is(+m: U32, +e: Event) -> Bool:
+  match e:
+    case Key{+c, d}:
+      d && U32.is_eq(c, 118) && cmd(m) && Bool.not(ctrl(m)) && Bool.not(alt(m))
+    case other:
+      False{}
+
+def pastes(es: List<&2, Event>, +m: U32) -> Bool:
+  match es:
+    case Nil{}:
+      False{}
+    case Con{+e, rest}:
+      paste.is(m, e) || pastes(rest, paste.mods(m, e))
+
+def pasted(es: List<&2, Event>, +m: U32, +text: String) -> List<&2, Event>:
+  match es:
+    case Nil{}:
+      Nil{}
+    case Con{+e, rest}:
+      +tail = pasted(rest, paste.mods(m, e), text)
+      Con{e, pick(List<&2, Event>, paste.is(m, e), Con{Text{text}, tail}, tail)}
 
 # ---------- The display's scale: pixels in, points out ----------
 #

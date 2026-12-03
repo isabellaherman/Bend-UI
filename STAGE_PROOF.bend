@@ -48,3 +48,6 @@ def L.place_read_then_set_is_the_identity(): {==}
 def L.place_on_changed_content_lands_on_the_same_row(): {==}
 def L.place_for_no_scroll_is_dropped(): {==}
 def L.control_click_is_a_secondary_click(): {==}
+def L.paste_key_is_followed_by_the_clipboard(): {==}
+def L.which_keys_paste(): {==}
+def L.paste_inserts_in_the_focused_field(): {==}

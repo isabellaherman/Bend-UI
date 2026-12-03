@@ -102,7 +102,9 @@
 # Limits now:
 # - The window is fixed in size (Bend's window cannot be resized) and drawn at 1x: Bend 2.0.40 cannot
 #   give a window more pixels than points; `window_scale` is the one place that changes when it can.
-# - No cursor shapes, no clipboard, no IME composition drawn, no caret blinking (Bend gaps or v1).
+# - No cursor shapes, no copy or cut, no IME composition drawn, no caret blinking (Bend gaps or v1).
+#   A paste is the app's loop's: it asks Bend's Window.paste when STAGE's `pastes` says so and feeds
+#   STAGE's `pasted` events; `run` below does not.
 
 import Base
 import ./Web.bend as Web

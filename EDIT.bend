@@ -68,7 +68,8 @@
 #   word cluster and the one after is not (a click on a word's right half lands after its last letter),
 #   or when `at` is the end of the text.
 #
-# Not here: the clipboard (Bend has none: Cmd+C, Cmd+X, Cmd+V do nothing), undo (none in v1), the
+# Not here: the clipboard (a paste arrives as an insert: STAGE.bend's `pasted`; Cmd+C and Cmd+X do
+# nothing, Bend's window does not write the clipboard), undo (none in v1), the
 # input method's composition (Bend draws none; its commits arrive as Text and are inserted), Emacs keys
 # (Ctrl+A, Ctrl+E, Ctrl+K), Alt+Up / Alt+Down by paragraph (they move as Up / Down), page moves.
 
