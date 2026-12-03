@@ -23,7 +23,7 @@
 # - Tables: a cell takes a share of its row by the longest text of its column (in characters), so the
 #   columns line up and the table is as wide as the reply; the browser sizes columns by their content
 #   and lets a narrow table hug it.
-# - The code block draws no Copy button (no clipboard natively), no line numbers and no colors (see
+# - The code block's Copy is a piece the app puts in the head (`code_copy_on`); no line numbers and no colors (see
 #   CHAT_LAWS.bend's header); a clipped one simply leaves out the lines past code_clip_lines.
 # - Pieces sized by --measure (the conversation, a question, the composer's box, the door's form) take
 #   the loaded fonts `fs` (LOOK_CHAT.bend's `measure`).
@@ -456,6 +456,20 @@ def code_name_on(-Ev: Data, +th: Look.Theme, +name: String) -> View.Node<Ev>:
 
 def code_name(-Ev: Data, +name: String) -> View.Node<Ev>:
   code_name_on(Ev, theme(), name)
+
+# <button type="button" class="btn btn--plain btn--neutral btn--sm code-block__copy"
+# aria-label="Copy the code">(the copy icon)<span class="btn__label">Copy</span></button>: syntax.js's
+# Copy, the last piece of a code block's head (the head lays its pieces between its ends, so it sits at
+# the end). It sends `msg`: the app copies the code and says so. Natively the label does not turn into
+# "Copied" (ui.js's data-copy does that on the web, with the icon's swap), the button has no id of its
+# own (an app that wants the keyboard to reach it marks it, `mk`), and a block without a head has no
+# Copy (the web puts it in the block's corner).
+def code_copy_on(-Ev: Data, +th: Look.Theme, +msg: Ev) -> View.Node<Ev>:
+  View.el{"button", [Web.attr{"type", "button"}, Web.attr{"class", "btn btn--plain btn--neutral btn--sm code-block__copy"}, Web.attr{"aria-label", "Copy the code"}, Web.on{Web.click{msg}}], LC.msg_more(th),
+    [Kit.icon_on(Ev, th, "copy"), View.el{"span", [Web.attr{"class", "btn__label"}], View.look([], [], [], []), [View.text{"Copy"}]}]}
+
+def code_copy(-Ev: Data, +msg: Ev) -> View.Node<Ev>:
+  code_copy_on(Ev, theme(), msg)
 
 # <span class="changes__add">+3</span><span class="changes__del">-1</span>: a diff's counts.
 def changes_on(-Ev: Data, +th: Look.Theme, +adds: U32, +dels: U32) -> List<&2, View.Node<Ev>>:

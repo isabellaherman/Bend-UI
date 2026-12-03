@@ -590,3 +590,10 @@ law tag_markup_and_height:
   {(draw(K.tag_on(Ev, Look.light{}, "Opus 5.5")), h_of(find(host(Kit.mark(Ev, 7, K.tag_on(Ev, Look.light{}, "Opus 5.5"))), 7)), U32.is_eq(h_of(find(host(bar.tagged("Opus 5.5")), 1)), h_of(find(host(bar.tagged("")), 1))), draw(bar.tagged("")))
     == (sp("tag", "Opus 5.5"), 20, True{}, draw(K.topbar_pic_with_on(Ev, Look.light{}, 0, "Research", "circle", "accent", "Idle", go{}))) : Web.HTML<Ev> & U32 & Bool & Web.HTML<Ev>}
 
+# syntax.js's Copy in a code block's head: after the name, a small plain button with the copy icon
+# and its label, sending its message on a click.
+law code_copy_in_the_head:
+  {draw(K.code_block(Ev, 4, True{}, "Shell", [K.code_name(Ev, "Shell"), K.code_copy(Ev, go{})], code2(), None{}))
+    == node("figure", [at("class", "code-block syntax")], [node("figcaption", [at("class", "code-block__head")], [sp("code-block__name", "Shell"),
+        node("button", [at("type", "button"), at("class", "btn btn--plain btn--neutral btn--sm code-block__copy"), at("aria-label", "Copy the code"), Web.on{Web.click{go{}}}], [Ui.icon(Ev, "copy"), sp("btn__label", "Copy")])]),
+      node("pre", [at("class", "code-block__pre"), at("tabindex", "0"), at("aria-label", "Code, Shell")], [node("code", [], [sp("code-block__line", "ls"), sp("code-block__line", " ")])])]) : Web.HTML<Ev>}

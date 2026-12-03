@@ -423,6 +423,10 @@ def with.clip(-Ev: Data, +s: Stage<Ev>, +x: Maybe<&2, String>) -> Stage<Ev>:
     case Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, cb}:
       Stage{p, f, d, c, h, m, sc, r, rm, dt, sp, pr, wn, x}
 
+# The app asked to copy a text (a control of its own, as a code block's Copy): it waits as a field's does.
+def clip.put(-Ev: Data, +s: Stage<Ev>, +text: String) -> Stage<Ev>:
+  with.clip(Ev, s, Some{text})
+
 # The shell took the text (it wrote the clipboard): none waits.
 def clip.took(-Ev: Data, +s: Stage<Ev>) -> Stage<Ev>:
   with.clip(Ev, s, None{})

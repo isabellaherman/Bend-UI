@@ -328,6 +328,11 @@ def ground(-Ev: Data, +s: Shell<Ev>, +ff: Text.Fbox) -> Shell<Ev>:
 def clip(-Ev: Data, +s: Shell<Ev>) -> Maybe<&2, String>:
   Stage.clip(Ev, sh.stage(Ev, s))
 
+def clip_put(-Ev: Data, +s: Shell<Ev>, +text: String) -> Shell<Ev>:
+  match s:
+    case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:
+      Shell{Stage.clip.put(Ev, st, text), c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}
+
 def clip_took(-Ev: Data, +s: Shell<Ev>) -> Shell<Ev>:
   match s:
     case Shell{st, c, o, ff, w, h, pe, la, ph, pp, pf, pv, hw, ar, sp}:

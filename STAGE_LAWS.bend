@@ -752,3 +752,10 @@ law copy_and_cut_keep_the_selection:
 law copy_and_cut_need_a_selection_and_cmd:
   {([cv(cmd_keys([key(99)])), cv(cmd_keys([key(120)])), cv([key(65591), key(97), key_up(65591), key(120)]), cv([key(65591), key(97), key(65594), key(120)]), cv([key(65591), key(97), key(65595), key(120)])], Stage.clip(Ev, stage(play(F(), 3, "ab", cmd_keys([key(97), key(99)])))), Stage.clip(Ev, Stage.clip.took(Ev, stage(play(F(), 3, "ab", cat3(click(90, 10, 1000), cmd_keys([key(97), key(99)])))))))
     == ([CV{None{}, "ab"}, CV{None{}, "ab"}, CV{None{}, "ab"}, CV{None{}, "ab"}, CV{None{}, "ab"}], None{}, None{}) : List<&2, CV> & Maybe<&2, String> & Maybe<&2, String>}
+
+# LAW: a text the app asks to copy (a control of its own, as a code block's Copy) waits for the
+# clipboard as a field's does, in place of one that waited; once the shell took it none waits.
+law app_copy_waits_for_the_clipboard:
+  {(Stage.clip(Ev, Stage.clip.put(Ev, stage(play(F(), 3, "ab", [])), "x y")), Stage.clip(Ev, Stage.clip.put(Ev, stage(play(F(), 3, "ab", cat3(click(90, 10, 1000), cmd_keys([key(97), key(99)])))), "z")), Stage.clip(Ev, Stage.clip.took(Ev, Stage.clip.put(Ev, stage(play(F(), 3, "ab", [])), "x y"))))
+    == (Some{"x y"}, Some{"z"}, None{}) : Maybe<&2, String> & Maybe<&2, String> & Maybe<&2, String>}
+

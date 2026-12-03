@@ -53,3 +53,4 @@ def L.which_keys_paste(): {==}
 def L.paste_inserts_in_the_focused_field(): {==}
 def L.copy_and_cut_keep_the_selection(): {==}
 def L.copy_and_cut_need_a_selection_and_cmd(): {==}
+def L.app_copy_waits_for_the_clipboard(): {==}

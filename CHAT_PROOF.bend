@@ -78,3 +78,4 @@ def L.switch_look(): {==}
 def L.card_field_markup(): {==}
 def L.picture_rows(): {==}
 def L.tag_markup_and_height(): {==}
+def L.code_copy_in_the_head(): {==}
