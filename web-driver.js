@@ -17,7 +17,10 @@
 //   It runs after ui.js's own, so Bend-UI acts on the page as it was when the person clicked;
 // - a clock (every_ms) keeps running across draws while its interval is the same;
 // - the state is kept only after render gave the next view;
-// - events that carry something (typed text, a key, a pointer) go through the program's on_input.
+// - events that carry something (typed text, a key, a pointer, a right click, a drop) go through the
+//   program's on_input;
+// - a page mounted inside another page's element keeps its events: each node's message goes to the
+//   page that bound it, not to every page the node is inside.
 //
 // Bend values as JS sees them: a constructor is {$: "name", field: value}, a String is a string, a
 // U32 is a number, a List is {$: "Con", head, tail} or {$: "Nil"}, a function field is a JS function.
@@ -35,10 +38,20 @@ const list = (xs) => { const out = []; for (let at = xs; at.$ === "Con"; at = at
 const SVG = "http://www.w3.org/2000/svg";
 const OWN = Symbol("bend");   // on a node this driver made: what Bend bound to it
 const LOST = Symbol("lost");  // thrown when the page no longer has the nodes the last view had
+// Each Web.DomEvent and the browser's event that tells of it. `edit` hears the same browser event as
+// `input`, so a node keeps what Bend bound under the DomEvent's own name (SLOT), and the browser's
+// event looks in every slot it tells of (HEARS).
 const KIND = {
   click: "click", double_click: "dblclick", input: "input", change: "change", key_down: "keydown",
   pointer_down: "pointerdown", pointer_move: "pointermove", pointer_up: "pointerup",
+  edit: "input", context_menu: "contextmenu", drag: "dragstart", drop: "drop",
 };
+const SLOT = { edit: "edit" };
+const slotOf = (name) => SLOT[name] ?? KIND[name];
+const HEARS = { input: ["input", "edit"] };
+// The type a dragged node's text travels under in the browser's drag (DataTransfer). Another script
+// that takes a drop on a node no Bend page made (a canvas) reads it: e.dataTransfer.getData(DRAG).
+export const DRAG = "application/x-bend-ui-drag";
 const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 // Modifiers as SPEC.bend counts them: 1 Mod (Cmd on a Mac, Ctrl elsewhere), 2 Shift, 4 Alt.
 const modsOf = (e) => ((mac ? e.metaKey : e.ctrlKey) ? 1 : 0) + (e.shiftKey ? 2 : 0) + (e.altKey ? 4 : 0);
@@ -51,6 +64,7 @@ const owned = (node) => node[OWN] ?? (node[OWN] = { on: {}, clocks: new Map(), k
 
 function set(el, a, app) {
   const own = owned(el);
+  own.app ??= app;   // what is bound to a node is told to the page that bound it, and to no other
   switch (a.$) {
     case "attr": {
       if (a.name === "value" && "value" in el) {
@@ -65,9 +79,9 @@ function set(el, a, app) {
     case "prop": { if (a.name in el) el[a.name] = a.value; else el.setAttribute(a.name, a.value); return; }
     case "style": { el.style.setProperty(a.name, a.value); return; }
     case "on": {
-      const kind = KIND[a.event.$];
-      if (!kind) throw new Error("unknown Web.DomEvent: " + a.event.$);
-      own.on[kind] = a.event.msg;
+      if (!KIND[a.event.$]) throw new Error("unknown Web.DomEvent: " + a.event.$);
+      if (a.event.$ === "drag") { own.on.dragstart = a.event.data; el.draggable = true; return; }   // it carries a text, and sends no message
+      own.on[slotOf(a.event.$)] = a.event.msg;
       return;
     }
     case "every_ms": {
@@ -93,7 +107,11 @@ function unset(el, a) {
     }
     case "prop": { if (a.name in el) el[a.name] = ""; el.removeAttribute(a.name); return; }
     case "style": { el.style.removeProperty(a.name); return; }
-    case "on": { delete own.on[KIND[a.event.$]]; return; }
+    case "on": {
+      delete own.on[slotOf(a.event.$)];
+      if (a.event.$ === "drag") el.removeAttribute("draggable");
+      return;
+    }
     case "every_ms": {
       const ms = a.ms >>> 0, clock = own.clocks.get(ms);
       if (clock) { clearInterval(clock.timer); own.clocks.delete(ms); }
@@ -202,13 +220,18 @@ function path(app, target) {
   return null;
 }
 
-function payload(e, el) {
-  if (e.type === "input" || e.type === "change") {
-    const v = e.target.value;
-    return { $: "typed", value: typeof v === "string" ? v.toWellFormed?.() ?? v : "" };
+const whole = (v) => typeof v === "string" ? v.toWellFormed?.() ?? v : "";
+
+function payload(e, el, slot) {
+  if (slot === "edit") {
+    const v = whole(e.target.value), at = e.target.selectionStart ?? v.length;
+    return { $: "edited", before: whole(v.slice(0, at)), after: whole(v.slice(at)) };
   }
+  if (e.type === "input" || e.type === "change") return { $: "typed", value: whole(e.target.value) };
   if (e.type === "keydown") return { $: "key", name: e.key.toLowerCase(), mods: modsOf(e), code: codeOf(e) };
+  if (e.type === "contextmenu") return { $: "spot", x: Math.fround(e.clientX), y: Math.fround(e.clientY), width: Math.fround(innerWidth), height: Math.fround(innerHeight) };
   const box = el.getBoundingClientRect();
+  if (e.type === "drop") return { $: "dropped", data: whole(e.dataTransfer.getData(DRAG)), x: Math.fround(e.clientX - box.left), y: Math.fround(e.clientY - box.top) };
   return { $: "point", x: Math.fround(e.clientX - box.left), y: Math.fround(e.clientY - box.top), buttons: e.buttons >>> 0, mods: modsOf(e) };
 }
 
@@ -226,29 +249,61 @@ function handle(e) {
     if (!els) continue;
     for (const el of els) {
       const own = el[OWN];
-      if (!own || own === true) continue;
+      if (!own || own === true || own.app !== app) continue;   // another page's node (one mounted inside this one)
       if (e.type === "keydown" && own.keyRoot) {   // the old on_key_down of the page root
         e.preventDefault();
         app.dispatch(app.program.key_event(app.state, codeOf(e)));
       }
-      const msg = own.on[e.type];
-      if (msg === undefined) continue;
-      if (e.type === "click" || e.type === "dblclick") { app.dispatch(msg); continue; }
-      if (typeof app.program.on_input !== "function") throw new Error("the page binds a " + e.type + " event, so its program needs on_input(msg, got)");
-      const ev = app.program.on_input(msg, payload(e, el));
-      if (typeof ev === "function") throw new Error("on_input takes two arguments: the message and what the browser handed over");
-      if (e.type === "pointerdown" && (own.on.pointermove !== undefined || own.on.pointerup !== undefined)) el.setPointerCapture?.(e.pointerId);
-      if (e.type === "input") { app.typing = e.target; try { app.dispatch(ev); } finally { app.typing = null; } }
-      else app.dispatch(ev);
+      for (const slot of HEARS[e.type] ?? [e.type]) {
+        const msg = own.on[slot];
+        if (msg === undefined) continue;
+        if (e.type === "click" || e.type === "dblclick") { app.dispatch(msg); continue; }
+        if (typeof app.program.on_input !== "function") throw new Error("the page binds a " + e.type + " event, so its program needs on_input(msg, got)");
+        const ev = app.program.on_input(msg, payload(e, el, slot));
+        if (typeof ev === "function") throw new Error("on_input takes two arguments: the message and what the browser handed over");
+        if (e.type === "pointerdown" && (own.on.pointermove !== undefined || own.on.pointerup !== undefined)) el.setPointerCapture?.(e.pointerId);
+        if (e.type === "contextmenu" || e.type === "drop") e.preventDefault();   // not the browser's menu; not the browser opening what was dropped
+        if (e.type === "input") { app.typing = e.target; try { app.dispatch(ev); } finally { app.typing = null; } }
+        else app.dispatch(ev);
+        if (e.type === "contextmenu" || e.type === "drop") return;   // only the innermost node that asks is told
+      }
     }
     if (e.type === "change") settle(e.target);
+  }
+}
+
+// A drag begins on the innermost node Bend said can be dragged: the browser's drag carries its text.
+function dragStart(e) {
+  for (const app of apps) {
+    for (const el of path(app, e.target) ?? []) {
+      const data = el[OWN]?.app === app ? el[OWN].on.dragstart : undefined;
+      if (data === undefined || !e.dataTransfer) continue;
+      e.dataTransfer.setData(DRAG, data);
+      e.dataTransfer.effectAllowed = "copyMove";
+      return;
+    }
+  }
+}
+
+// While such a drag is over a node with a drop event (or inside one), the browser is told a drop is
+// taken there. Without this it refuses every drop.
+function dragOver(e) {
+  if (!e.dataTransfer?.types.includes(DRAG)) return;
+  for (const app of apps) {
+    for (const el of path(app, e.target) ?? []) {
+      if (el[OWN]?.on?.drop === undefined) continue;
+      e.preventDefault();
+      return;
+    }
   }
 }
 const left = (e) => { for (const app of apps) if (path(app, e.target)) settle(e.target); };
 
 function listen(on) {
-  for (const kind of Object.values(KIND)) (on ? addEventListener : removeEventListener)(kind, handle);
-  (on ? addEventListener : removeEventListener)("focusout", left);
+  const hear = on ? addEventListener : removeEventListener;
+  for (const kind of new Set(Object.values(KIND))) hear(kind, kind === "dragstart" ? dragStart : handle);
+  hear("dragover", dragOver);
+  hear("focusout", left);
 }
 
 // Commands

@@ -12,6 +12,7 @@
 import { initSegmented, initArea, initButtons } from "./ui.js";
 import { mountAgent } from "./agent.js";
 import { mount as run } from "./web-driver.js";
+export { DRAG } from "./web-driver.js";   // the type a dragged node's text travels under
 
 const pressed = new WeakMap();   // each segmented's pressed button at the last draw
 const ready = new WeakSet();     // buttons initButtons has already seen
