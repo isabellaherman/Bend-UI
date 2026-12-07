@@ -47,6 +47,14 @@ def same_event(-Ev: Data, +a: Web.DomEvent<Ev>, +b: Web.DomEvent<Ev>) -> Bool:
       True{}
     case Web.pointer_up{_} Web.pointer_up{_}:
       True{}
+    case Web.edit{_} Web.edit{_}:
+      True{}
+    case Web.context_menu{_} Web.context_menu{_}:
+      True{}
+    case Web.drag{_} Web.drag{_}:
+      True{}
+    case Web.drop{_} Web.drop{_}:
+      True{}
     case _ _:
       False{}
 
