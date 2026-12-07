@@ -322,6 +322,15 @@ function runCmd(cmd, app) {
     }
     case "store_set": { try { localStorage.setItem(cmd.key, cmd.value); } catch {} app.dispatch(cmd.event); return; }
     case "store_del": { try { localStorage.removeItem(cmd.key); } catch {} app.dispatch(cmd.event); return; }
+    case "post": {
+      // One of the two callbacks, once: the answer's text, or what kept an answer from coming.
+      fetch(cmd.url, { method: "POST", headers: { "Content-Type": cmd.kind }, body: cmd.body })
+        .then(async (r) => ({ ok: r.ok, text: await r.text() }), (e) => ({ ok: false, text: String(e?.message ?? e) }))
+        .then(({ ok, text }) => app.dispatch(ok ? cmd.on_ok(text) : cmd.on_fail(text)));
+      return;
+    }
+    case "address": { history.replaceState(history.state, "", cmd.url); return; }
+    case "load": { if (cmd.over) location.replace(cmd.url); else location.assign(cmd.url); return; }
     default: throw new Error("unknown Web.Cmd: " + cmd.$);
   }
 }

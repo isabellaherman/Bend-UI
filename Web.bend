@@ -77,8 +77,18 @@ type HTML<-Ev: Data> is Data:
   text{value: String}
   node{tag: String, attrs: List<&2, Attr<Ev>>, kids: List<&2, HTML<Ev>>}
 
-# App command. `store_get` keeps its callback, so a Cmd (and an Update) is
+# App command. `store_get` and `post` keep their callbacks, so a Cmd (and an Update) is
 # affine: it is built once by the update function and consumed by the runtime.
+#
+# post: sends `body` to `url` (HTTP POST; `kind` is the body's Content-Type). The answer's text
+#   comes back through on_ok when the server said the request went well (a 2xx status), and
+#   through on_fail when it said it did not; with no answer at all, on_fail gets what the
+#   browser said went wrong. Exactly one of the two is called, once.
+# address: the address bar shows `url` and the page stays as it is (no load, no new entry in
+#   the history).
+# load: the browser leaves this page for `url`. With `over`, the new page takes this one's place
+#   in the history (Back does not return to it).
+# A `url` may be relative to the page's own address ("?scene=Main").
 type Cmd<-Ev: Data> is Type:
   none{}
   batch{cmds: List<&1, Cmd<Ev>>}
@@ -86,6 +96,9 @@ type Cmd<-Ev: Data> is Type:
   store_get{key: String, on_some: @+wire: String -> Ev, on_none: Ev}
   store_set{key: String, value: String, event: Ev}
   store_del{key: String, event: Ev}
+  post{url: String, kind: String, body: String, on_ok: @+text: String -> Ev, on_fail: @+text: String -> Ev}
+  address{url: String}
+  load{url: String, over: Bool}
 
 type Update<-St: Data, -Ev: Data> is Type:
   update{state: St, cmd: Cmd<Ev>}
